@@ -1,0 +1,371 @@
+const express = require('express');
+const path = require('path');
+const os = require('os');
+const cors = require('cors');
+const QRCode = require('qrcode');
+
+class WebServerService {
+  constructor(moduleManager, onlineService, offlineService, syncService) {
+    this.moduleManager = moduleManager;
+    this.onlineService = onlineService;
+    this.offlineService = offlineService;
+    this.syncService = syncService;
+    this.app = null;
+    this.server = null;
+    this.port = 3456;
+    this.isRunning = false;
+  }
+
+  getLocalIPAddress() {
+    const interfaces = os.networkInterfaces();
+    const addresses = [];
+
+    for (const interfaceName in interfaces) {
+      for (const iface of interfaces[interfaceName]) {
+        // Skip internal (loopback) and non-IPv4 addresses
+        if (iface.family === 'IPv4' && !iface.internal) {
+          addresses.push(iface.address);
+        }
+      }
+    }
+
+    return addresses.length > 0 ? addresses[0] : 'localhost';
+  }
+
+  async generateQRCode(url) {
+    try {
+      const qrCodeDataUrl = await QRCode.toDataURL(url, {
+        width: 256,
+        margin: 2,
+        color: {
+          dark: '#667eea',
+          light: '#ffffff'
+        }
+      });
+      return qrCodeDataUrl;
+    } catch (error) {
+      console.error('Error generating QR code:', error);
+      return null;
+    }
+  }
+
+  async startServer() {
+    if (this.isRunning) {
+      return { success: false, error: 'Server is already running' };
+    }
+
+    this.app = express();
+
+    // Middleware
+    this.app.use(cors());
+    this.app.use(express.json());
+    this.app.use(express.urlencoded({ extended: true }));
+
+    // Serve static files (renderer)
+    const rendererPath = path.join(__dirname, '../../renderer');
+    this.app.use(express.static(rendererPath));
+
+    // API Routes
+    this.setupAPIRoutes();
+
+    // Try binding to a port with retries
+    const maxRetries = 8;
+    let attempts = 0;
+    let lastError = null;
+
+    while (attempts < maxRetries) {
+      try {
+        await new Promise((resolve, reject) => {
+          // Bind to 0.0.0.0 so other devices on the LAN can connect
+          this.server = this.app.listen(this.port, '0.0.0.0', () => {
+            this.isRunning = true;
+            resolve();
+          }).on('error', (err) => {
+            reject(err);
+          });
+        });
+
+        // successful bind
+        const ipAddress = this.getLocalIPAddress();
+        const url = `http://${ipAddress}:${this.port}`;
+        const qrCode = await this.generateQRCode(url);
+
+        return {
+          success: true,
+          url,
+          ipAddress,
+          port: this.port,
+          qrCode
+        };
+      } catch (err) {
+        lastError = err;
+        if (err && err.code === 'EADDRINUSE') {
+          // port busy, try next port
+          this.port++;
+          attempts++;
+          continue;
+        }
+        // unrecoverable
+        console.error('Error starting server:', err);
+        return { success: false, error: err.message || String(err) };
+      }
+    }
+
+    // If we exit loop without binding
+    console.error('Failed to start server after retries:', lastError);
+    return { success: false, error: lastError ? lastError.message : 'Failed to bind port' };
+  }
+
+  setupAPIRoutes() {
+    // Module Management
+    this.app.get('/api/modules', async (req, res) => {
+      try {
+        const modules = await this.moduleManager.getAllModules();
+        res.json({ success: true, modules });
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.post('/api/modules', async (req, res) => {
+      try {
+        const module = await this.moduleManager.createModule(req.body);
+        res.json({ success: true, module });
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.get('/api/modules/:id', async (req, res) => {
+      try {
+        const module = await this.moduleManager.getModule(req.params.id);
+        res.json({ success: true, module });
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.put('/api/modules/:id', async (req, res) => {
+      try {
+        const module = await this.moduleManager.updateModule(req.params.id, req.body);
+        res.json({ success: true, module });
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.delete('/api/modules/:id', async (req, res) => {
+      try {
+        await this.moduleManager.deleteModule(req.params.id);
+        res.json({ success: true });
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    // Online Operations
+    this.app.post('/api/online/metadata', async (req, res) => {
+      try {
+        const { apiUrl, headers } = req.body;
+        const result = await this.onlineService.fetchMetadata(apiUrl, headers);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.get('/api/online/:moduleId/data', async (req, res) => {
+      try {
+        const module = await this.moduleManager.getModule(req.params.moduleId);
+        const result = await this.onlineService.fetchData(module);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.post('/api/online/:moduleId/data', async (req, res) => {
+      try {
+        const module = await this.moduleManager.getModule(req.params.moduleId);
+        const result = await this.onlineService.createRecord(module, req.body);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.put('/api/online/:moduleId/data/:recordId', async (req, res) => {
+      try {
+        const module = await this.moduleManager.getModule(req.params.moduleId);
+        const result = await this.onlineService.updateRecord(module, req.params.recordId, req.body);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.delete('/api/online/:moduleId/data/:recordId', async (req, res) => {
+      try {
+        const module = await this.moduleManager.getModule(req.params.moduleId);
+        const result = await this.onlineService.deleteRecord(module, req.params.recordId);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    // Offline Operations
+    this.app.get('/api/offline/:moduleId/data', async (req, res) => {
+      try {
+        const module = await this.moduleManager.getModule(req.params.moduleId);
+        const result = await this.offlineService.fetchData(module);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.post('/api/offline/:moduleId/data', async (req, res) => {
+      try {
+        const module = await this.moduleManager.getModule(req.params.moduleId);
+        const result = await this.offlineService.createRecord(module, req.body);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.put('/api/offline/:moduleId/data/:recordId', async (req, res) => {
+      try {
+        const module = await this.moduleManager.getModule(req.params.moduleId);
+        const result = await this.offlineService.updateRecord(module, req.params.recordId, req.body);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.delete('/api/offline/:moduleId/data/:recordId', async (req, res) => {
+      try {
+        const module = await this.moduleManager.getModule(req.params.moduleId);
+        const result = await this.offlineService.deleteRecord(module, req.params.recordId);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.post('/api/offline/:moduleId/field', async (req, res) => {
+      try {
+        const module = await this.moduleManager.getModule(req.params.moduleId);
+        const { fieldName, fieldType } = req.body;
+        const result = await this.offlineService.addField(module, fieldName, fieldType);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    // Sync Operations
+    this.app.get('/api/sync/mappings/:sourceId/:targetId', async (req, res) => {
+      try {
+        const result = await this.syncService.detectMappings(
+          req.params.sourceId,
+          req.params.targetId,
+          this.moduleManager
+        );
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.post('/api/sync/config', async (req, res) => {
+      try {
+        const result = await this.syncService.saveSyncConfig(req.body);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.get('/api/sync/configs', async (req, res) => {
+      try {
+        const result = await this.syncService.getSyncConfigs();
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.post('/api/sync/execute/:configId', async (req, res) => {
+      try {
+        const result = await this.syncService.executeSync(req.params.configId, this.moduleManager);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+
+    this.app.get('/api/sync/status/:configId', async (req, res) => {
+      try {
+        const result = await this.syncService.getSyncStatus(req.params.configId);
+        res.json(result);
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    });
+  }
+
+  async stopServer() {
+    if (!this.isRunning || !this.server) {
+      return {
+        success: false,
+        error: 'Server is not running'
+      };
+    }
+
+    try {
+      await new Promise((resolve) => {
+        this.server.close(() => {
+          this.isRunning = false;
+          this.server = null;
+          this.app = null;
+          resolve();
+        });
+      });
+
+      return {
+        success: true
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  }
+
+  getServerStatus() {
+    // Make this async to optionally include a QR code when running
+    if (this.isRunning) {
+      const ipAddress = this.getLocalIPAddress();
+      const url = `http://${ipAddress}:${this.port}`;
+      return (async () => {
+        const qr = await this.generateQRCode(url).catch(() => null);
+        return {
+          success: true,
+          isRunning: true,
+          url,
+          ipAddress,
+          port: this.port,
+          qrCode: qr
+        };
+      })();
+    }
+
+    return Promise.resolve({ success: true, isRunning: false });
+  }
+}
+
+module.exports = WebServerService;

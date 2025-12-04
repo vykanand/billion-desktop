@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Billion Desktop - CRUD Manager</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="header">
+        <h1>📦 Billion Desktop</h1>
+        <div class="header-actions">
+          <button id="btn-start-server" class="btn btn-success">
+            🌐 Start Server
+          </button>
+          <button id="btn-new-module" class="btn btn-primary">
+            + New Module
+          </button>
+          <button id="btn-sync-manager" class="btn btn-secondary">
+            🔄 Sync Manager
+          </button>
+        </div>
+      </header>
+
+      <div class="main-container">
+        <aside class="sidebar">
+          <h3>Modules</h3>
+          <div id="modules-list" class="modules-list">
+            <p class="empty-state">
+              No modules yet. Create one to get started!
+            </p>
+          </div>
+        </aside>
+
+        <main class="content">
+          <div id="welcome-screen" class="welcome-screen">
+            <h2>Welcome to Billion Desktop</h2>
+            <p>
+              Create and manage modules across local and remote data sources.
+            </p>
+            <div
+              id="modules-cards"
+              class="modules-cards"
+              style="margin-top: 18px"
+            >
+              <p class="empty-state">
+                No modules yet. Create one to get started!
+              </p>
+            </div>
+            <!-- Create Module moved to Settings -->
+          </div>
+
+          <div id="module-view" class="module-view" style="display: none">
+            <div class="module-header">
+              <div>
+                <h2 id="module-title">Module Name</h2>
+                <span id="module-mode-badge" class="badge">Online</span>
+              </div>
+              <div class="module-actions">
+                <button
+                  id="btn-add-field"
+                  class="btn btn-secondary"
+                  style="display: none"
+                >
+                  + Add Field
+                </button>
+                <button id="btn-add-record" class="btn btn-primary">
+                  + Add Record
+                </button>
+                <button id="btn-refresh" class="btn btn-secondary">
+                  ↻ Refresh
+                </button>
+                <button id="btn-edit-module" class="btn btn-secondary">
+                  ⚙ Settings
+                </button>
+                <button id="btn-delete-module" class="btn btn-danger">
+                  🗑 Delete
+                </button>
+              </div>
+            </div>
+
+            <div id="data-table-container" class="table-container">
+              <table id="data-table" class="data-table">
+                <thead id="table-head"></thead>
+                <tbody id="table-body"></tbody>
+              </table>
+              <p id="no-data-message" class="empty-state" style="display: none">
+                No records found
+              </p>
+            </div>
+          </div>
+        </main>
+      </div>
+
+      <!-- Module Modal -->
+      <div id="module-modal" class="modal">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h3 id="module-modal-title">Create Module</h3>
+            <span class="close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <form id="module-form">
+              <div class="form-group">
+                <label for="module-name">Module Name *</label>
+                <input type="text" id="module-name" required />
+              </div>
+
+              <div class="form-group">
+                <label for="module-mode">Mode *</label>
+                <select id="module-mode" required>
+                  <option value="offline">Offline (Local Excel/JSON)</option>
+                  <option value="online">Online (REST API)</option>
+                </select>
+              </div>
+
+              <div id="online-config" style="display: none">
+                <h4>API Configuration</h4>
+
+                <div class="form-group">
+                  <label for="api-list">List/Read All API *</label>
+                  <input
+                    type="text"
+                    id="api-list"
+                    placeholder="https://api.example.com/items"
+                  />
+                </div>
+
+                <div class="form-group">
+                  <label for="api-create">Create API *</label>
+                  <input
+                    type="text"
+                    id="api-create"
+                    placeholder="https://api.example.com/items"
+                  />
+                </div>
+
+                <div class="form-group">
+                  <label for="api-update"
+                    >Update API * (use {id} for record ID)</label
+                  >
+                  <input
+                    type="text"
+                    id="api-update"
+                    placeholder="https://api.example.com/items/{id}"
+                  />
+                </div>
+
+                <div class="form-group">
+                  <label for="api-delete"
+                    >Delete API * (use {id} for record ID)</label
+                  >
+                  <input
+                    type="text"
+                    id="api-delete"
+                    placeholder="https://api.example.com/items/{id}"
+                  />
+                </div>
+
+                <div class="form-group">
+                  <label for="api-headers">Headers (JSON format)</label>
+                  <textarea
+                    id="api-headers"
+                    rows="3"
+                    placeholder='{"Authorization": "Bearer token", "Content-Type": "application/json"}'
+                  ></textarea>
+                </div>
+
+                <div class="form-group">
+                  <label for="api-id-field">ID Field Name</label>
+                  <input
+                    type="text"
+                    id="api-id-field"
+                    value="id"
+                    placeholder="id"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  id="btn-fetch-metadata"
+                  class="btn btn-secondary"
+                >
+                  Fetch Metadata
+                </button>
+                <div
+                  id="metadata-preview"
+                  style="display: none; margin-top: 10px"
+                >
+                  <p><strong>Detected Fields:</strong></p>
+                  <ul id="metadata-fields-list"></ul>
+                </div>
+              </div>
+
+              <div id="offline-config">
+                <p class="info-text">
+                  Offline modules will create local JSON and Excel files
+                  automatically.
+                </p>
+              </div>
+            </form>
+          </div>
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              id="btn-cancel-module"
+            >
+              Cancel
+            </button>
+            <button type="button" class="btn btn-primary" id="btn-save-module">
+              Save Module
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Record Modal -->
+      <div id="record-modal" class="modal">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h3 id="record-modal-title">Add Record</h3>
+            <span class="close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <form id="record-form"></form>
+          </div>
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              id="btn-cancel-record"
+            >
+              Cancel
+            </button>
+            <button type="button" class="btn btn-primary" id="btn-save-record">
+              Save Record
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sync Manager Modal -->
+      <div id="sync-modal" class="modal">
+        <div class="modal-content modal-large">
+          <div class="modal-header">
+            <h3>Sync Manager</h3>
+            <span class="close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <div class="sync-tabs">
+              <button class="tab-btn active" data-tab="sync-list">
+                Sync Configurations
+              </button>
+              <button class="tab-btn" data-tab="create-sync">
+                Create New Sync
+              </button>
+            </div>
+
+            <div id="sync-list" class="tab-content active">
+              <div id="sync-configs-list" class="sync-configs-list">
+                <p class="empty-state">No sync configurations yet</p>
+              </div>
+            </div>
+
+            <div id="create-sync" class="tab-content">
+              <form id="sync-form">
+                <div class="form-group">
+                  <label for="sync-name">Sync Name *</label>
+                  <input type="text" id="sync-name" required />
+                </div>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="sync-source-module">Source Module *</label>
+                    <select id="sync-source-module" required></select>
+                  </div>
+
+                  <div class="form-group">
+                    <label for="sync-target-module">Target Module *</label>
+                    <select id="sync-target-module" required></select>
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label>
+                    <input type="checkbox" id="sync-bidirectional" />
+                    Bidirectional Sync
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  id="btn-detect-mappings"
+                  class="btn btn-secondary"
+                >
+                  Detect Field Mappings
+                </button>
+
+                <div
+                  id="mappings-container"
+                  style="display: none; margin-top: 20px"
+                >
+                  <h4>Field Mappings</h4>
+                  <div id="mappings-list"></div>
+                </div>
+              </form>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" id="btn-close-sync">
+              Close
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              id="btn-save-sync"
+              style="display: none"
+            >
+              Save Sync Config
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Add Field Modal -->
+      <div id="add-field-modal" class="modal">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h3>Add Custom Field</h3>
+            <span class="close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <form id="add-field-form">
+              <div class="form-group">
+                <label for="field-name">Field Name *</label>
+                <input
+                  type="text"
+                  id="field-name"
+                  required
+                  placeholder="e.g., customField"
+                />
+              </div>
+
+              <div class="form-group">
+                <label for="field-type">Field Type *</label>
+                <select id="field-type" required>
+                  <option value="string">Text</option>
+                  <option value="number">Number</option>
+                  <option value="boolean">Boolean</option>
+                  <option value="date">Date</option>
+                </select>
+              </div>
+            </form>
+          </div>
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              id="btn-cancel-field"
+            >
+              Cancel
+            </button>
+            <button type="button" class="btn btn-primary" id="btn-save-field">
+              Add Field
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Web Server Modal -->
+      <div id="server-modal" class="modal">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h3>🌐 Web Server Access</h3>
+            <span class="close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <div class="server-info">
+              <div class="info-box">
+                <h4>Access from Mobile Device</h4>
+                <p class="info-text">
+                  Connect your mobile device to the same WiFi network and scan
+                  the QR code below or visit the URL.
+                </p>
+              </div>
+
+              <div class="server-url-section">
+                <label>Server URL:</label>
+                <div class="url-container">
+                  <input
+                    type="text"
+                    id="server-url"
+                    readonly
+                    class="server-url-input"
+                  />
+                  <button
+                    id="btn-copy-url"
+                    class="btn btn-sm btn-secondary"
+                    title="Copy URL"
+                  >
+                    📋 Copy
+                  </button>
+                </div>
+              </div>
+
+              <div class="server-ip-select-section" style="margin-top: 10px">
+                <label for="server-ip-select">Bind / Display Address:</label>
+                <select
+                  id="server-ip-select"
+                  style="width: 100%; padding: 6px; margin-top: 6px"
+                >
+                  <option value="">(Auto - choose best local address)</option>
+                </select>
+              </div>
+
+              <div class="qr-code-section">
+                <div class="qr-code-container">
+                  <img id="qr-code-image" src="" alt="QR Code" />
+                </div>
+                <p class="qr-code-hint">Scan with your mobile camera</p>
+              </div>
+
+              <div class="server-details">
+                <div class="detail-item">
+                  <span class="detail-label">IP Address:</span>
+                  <span id="server-ip" class="detail-value">-</span>
+                </div>
+                <div class="detail-item">
+                  <span class="detail-label">Port:</span>
+                  <span id="server-port" class="detail-value">-</span>
+                </div>
+                <div class="detail-item">
+                  <span class="detail-label">Status:</span>
+                  <span id="server-status" class="detail-value status-active"
+                    >● Running</span
+                  >
+                </div>
+              </div>
+
+              <div class="info-box warning">
+                <strong>Note:</strong> The server will stop when you close the
+                application. Make sure both devices are on the same network.
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-danger" id="btn-stop-server">
+              Stop Server
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              id="btn-close-server-modal"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings Modal (mobile-friendly) -->
+      <div id="settings-modal" class="modal">
+        <div class="modal-content modal-small">
+          <div class="modal-header">
+            <h3>Settings</h3>
+            <span class="close" id="settings-close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <div style="display: flex; flex-direction: column; gap: 10px">
+              <button class="btn btn-primary" id="settings-create-module">
+                Create Module
+              </button>
+              <button class="btn btn-secondary" id="settings-sync-manager">
+                Sync Manager
+              </button>
+              <button class="btn btn-success" id="settings-start-server">
+                Start Server
+              </button>
+            </div>
+            <div class="modal-body" style="border-top: 1px solid #eee">
+              <div style="display: flex; flex-direction: column; gap: 8px">
+                <label style="display: flex; align-items: center; gap: 8px">
+                  <input type="checkbox" id="settings-dev-toggle" />
+                  <span>Enable Developer Settings (show Add Field & Sync)</span>
+                </label>
+                <p class="info-text" style="margin-top: 4px">
+                  When enabled, the module dashboard will show developer actions
+                  such as Add Field and Sync Manager.
+                </p>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-secondary" id="settings-close-btn">
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mobile Bottom Navigation -->
+      <nav class="mobile-nav" id="mobile-nav">
+        <button class="mobile-nav-btn" id="nav-home">
+          🏠<span>Home</span>
+        </button>
+        <button class="mobile-nav-btn" id="nav-settings">
+          ⚙️<span>Settings</span>
+        </button>
+      </nav>
+    </div>
+
+    <script src="api-wrapper.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

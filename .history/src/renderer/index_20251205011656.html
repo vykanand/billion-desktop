@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Billion Desktop - CRUD Manager</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="page">
+      <!-- PROFILE HEADER -->
+      <section class="profile-header">
+        <img src="https://images.unsplash.com/photo-1595152772835-219674b2a8a6?auto=format&fit=crop&w=800&q=80" class="profile-photo">
+        <div id="profile-settings" class="settings">⚙️</div>
+      </section>
+
+      <!-- USER INFO -->
+      <section class="user-info">
+        <h1 id="user-name">Billion Desktop</h1>
+        <p class="email" id="user-email">manage your modules</p>
+
+        <div class="stats">
+          <div class="stat-card">
+            <span class="value" id="stat-modules">0</span>
+            <span class="label">Modules</span>
+          </div>
+          <div class="stat-card">
+            <span class="value" id="stat-records">0</span>
+            <span class="label">Records</span>
+          </div>
+          <div class="stat-card">
+            <span class="value" id="stat-syncs">0</span>
+            <span class="label">Syncs</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- CAROUSEL (module thumbnails) -->
+      <section class="carousel" id="modules-carousel">
+        <!-- populated dynamically -->
+      </section>
+
+      <hr class="divider">
+
+      <!-- MODULES / RESERVATIONS (cards) -->
+      <section class="reservations">
+        <h2>Modules</h2>
+
+        <div id="modules-cards" class="modules-cards">
+          <p class="empty-state">No modules yet. Create one to get started!</p>
+        </div>
+
+        <button class="open-sheet-btn" id="settings-shortcut">⚙️ Settings</button>
+      </section>
+    </div>
+
+      <!-- Module Modal -->
+      <div id="module-modal" class="modal">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h3 id="module-modal-title">Create Module</h3>
+            <span class="close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <form id="module-form">
+              <div class="form-group">
+                <label for="module-name">Module Name *</label>
+                <input type="text" id="module-name" required />
+              </div>
+
+              <div class="form-group">
+                <label for="module-mode">Mode *</label>
+                <select id="module-mode" required>
+                  <option value="offline">Offline (Local Excel/JSON)</option>
+                  <option value="online">Online (REST API)</option>
+                </select>
+              </div>
+
+              <div id="online-config" style="display: none">
+                <h4>API Configuration</h4>
+
+                <div class="form-group">
+                  <label for="api-list">List/Read All API *</label>
+                  <input
+                    type="text"
+                    id="api-list"
+                    placeholder="https://api.example.com/items"
+                  />
+                </div>
+
+                <div class="form-group">
+                  <label for="api-create">Create API *</label>
+                  <input
+                    type="text"
+                    id="api-create"
+                    placeholder="https://api.example.com/items"
+                  />
+                </div>
+
+                <div class="form-group">
+                  <label for="api-update"
+                    >Update API * (use {id} for record ID)</label
+                  >
+                  <input
+                    type="text"
+                    id="api-update"
+                    placeholder="https://api.example.com/items/{id}"
+                  />
+                </div>
+
+                <div class="form-group">
+                  <label for="api-delete"
+                    >Delete API * (use {id} for record ID)</label
+                  >
+                  <input
+                    type="text"
+                    id="api-delete"
+                    placeholder="https://api.example.com/items/{id}"
+                  />
+                </div>
+
+                <div class="form-group">
+                  <label for="api-headers">Headers (JSON format)</label>
+                  <textarea
+                    id="api-headers"
+                    rows="3"
+                    placeholder='{"Authorization": "Bearer token", "Content-Type": "application/json"}'
+                  ></textarea>
+                </div>
+
+                <div class="form-group">
+                  <label for="api-id-field">ID Field Name</label>
+                  <input
+                    type="text"
+                    id="api-id-field"
+                    value="id"
+                    placeholder="id"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  id="btn-fetch-metadata"
+                  class="btn btn-secondary"
+                >
+                  Fetch Metadata
+                </button>
+                <div
+                  id="metadata-preview"
+                  style="display: none; margin-top: 10px"
+                >
+                  <p><strong>Detected Fields:</strong></p>
+                  <ul id="metadata-fields-list"></ul>
+                </div>
+              </div>
+
+              <div id="offline-config">
+                <p class="info-text">
+                  Offline modules will create local JSON and Excel files
+                  automatically.
+                </p>
+              </div>
+            </form>
+          </div>
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              id="btn-cancel-module"
+            >
+              Cancel
+            </button>
+            <button type="button" class="btn btn-primary" id="btn-save-module">
+              Save Module
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Record Modal -->
+      <div id="record-modal" class="modal">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h3 id="record-modal-title">Add Record</h3>
+            <span class="close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <form id="record-form"></form>
+          </div>
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              id="btn-cancel-record"
+            >
+              Cancel
+            </button>
+            <button type="button" class="btn btn-primary" id="btn-save-record">
+              Save Record
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sync Manager Modal -->
+      <div id="sync-modal" class="modal">
+        <div class="modal-content modal-large">
+          <div class="modal-header">
+            <h3>Sync Manager</h3>
+            <span class="close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <div class="sync-tabs">
+              <button class="tab-btn active" data-tab="sync-list">
+                Sync Configurations
+              </button>
+              <button class="tab-btn" data-tab="create-sync">
+                Create New Sync
+              </button>
+            </div>
+
+            <div id="sync-list" class="tab-content active">
+              <div id="sync-configs-list" class="sync-configs-list">
+                <p class="empty-state">No sync configurations yet</p>
+              </div>
+            </div>
+
+            <div id="create-sync" class="tab-content">
+              <form id="sync-form">
+                <div class="form-group">
+                  <label for="sync-name">Sync Name *</label>
+                  <input type="text" id="sync-name" required />
+                </div>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="sync-source-module">Source Module *</label>
+                    <select id="sync-source-module" required></select>
+                  </div>
+
+                  <div class="form-group">
+                    <label for="sync-target-module">Target Module *</label>
+                    <select id="sync-target-module" required></select>
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label>
+                    <input type="checkbox" id="sync-bidirectional" />
+                    Bidirectional Sync
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  id="btn-detect-mappings"
+                  class="btn btn-secondary"
+                >
+                  Detect Field Mappings
+                </button>
+
+                <div
+                  id="mappings-container"
+                  style="display: none; margin-top: 20px"
+                >
+                  <h4>Field Mappings</h4>
+                  <div id="mappings-list"></div>
+                </div>
+              </form>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" id="btn-close-sync">
+              Close
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              id="btn-save-sync"
+              style="display: none"
+            >
+              Save Sync Config
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Add Field Modal -->
+      <div id="add-field-modal" class="modal">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h3>Add Custom Field</h3>
+            <span class="close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <form id="add-field-form">
+              <div class="form-group">
+                <label for="field-name">Field Name *</label>
+                <input
+                  type="text"
+                  id="field-name"
+                  required
+                  placeholder="e.g., customField"
+                />
+              </div>
+
+              <div class="form-group">
+                <label for="field-type">Field Type *</label>
+                <select id="field-type" required>
+                  <option value="string">Text</option>
+                  <option value="number">Number</option>
+                  <option value="boolean">Boolean</option>
+                  <option value="date">Date</option>
+                </select>
+              </div>
+            </form>
+          </div>
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              id="btn-cancel-field"
+            >
+              Cancel
+            </button>
+            <button type="button" class="btn btn-primary" id="btn-save-field">
+              Add Field
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Web Server Modal -->
+      <div id="server-modal" class="modal">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h3>🌐 Web Server Access</h3>
+            <span class="close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <div class="server-info">
+              <div class="info-box">
+                <h4>Access from Mobile Device</h4>
+                <p class="info-text">
+                  Connect your mobile device to the same WiFi network and scan
+                  the QR code below or visit the URL.
+                </p>
+              </div>
+
+              <div class="server-url-section">
+                <label>Server URL:</label>
+                <div class="url-container">
+                  <input
+                    type="text"
+                    id="server-url"
+                    readonly
+                    class="server-url-input"
+                  />
+                  <button
+                    id="btn-copy-url"
+                    class="btn btn-sm btn-secondary"
+                    title="Copy URL"
+                  >
+                    📋 Copy
+                  </button>
+                </div>
+              </div>
+
+              <div class="server-ip-select-row" style="margin-top:10px">
+                <label for="server-ip-select">Choose IP (IPv4):</label>
+                <select id="server-ip-select" style="width:100%; padding:6px; margin-top:6px"></select>
+              </div>
+
+              <div class="qr-code-section">
+                <div class="qr-code-container">
+                  <img id="qr-code-image" src="" alt="QR Code" />
+                </div>
+                <p class="qr-code-hint">Scan with your mobile camera</p>
+              </div>
+
+              <div class="server-details">
+                <div class="detail-item">
+                  <span class="detail-label">IP Address:</span>
+                  <span id="server-ip" class="detail-value">-</span>
+                </div>
+                <div class="detail-item">
+                  <span class="detail-label">Port:</span>
+                  <span id="server-port" class="detail-value">-</span>
+                </div>
+                <div class="detail-item">
+                  <span class="detail-label">Status:</span>
+                  <span id="server-status" class="detail-value status-active"
+                    >● Running</span
+                  >
+                </div>
+              </div>
+
+              <div class="info-box warning">
+                <strong>Note:</strong> The server will stop when you close the
+                application. Make sure both devices are on the same network.
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-danger" id="btn-stop-server">
+              Stop Server
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              id="btn-close-server-modal"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings Modal -->
+      <div id="settings-modal" class="modal">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h3>Settings</h3>
+            <span class="close">&times;</span>
+          </div>
+          <div class="modal-body">
+            <div class="settings-grid">
+              <button class="btn btn-primary" id="settings-new-module">+ New Module</button>
+              <button class="btn btn-secondary" id="settings-start-server">🌐 Start Server</button>
+              <button class="btn btn-secondary" id="settings-sync-manager">🔄 Sync Manager</button>
+              <button class="btn btn-secondary" id="settings-add-field">➕ Add Field</button>
+              <p class="info-text" style="margin-top:12px">Configuration and server controls live here. Module-specific actions (like Add Field) require selecting a module first.</p>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary close">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="api-wrapper.js"></script>
+    <script src="app.js"></script>
+
+    <!-- Bottom sheet markup and wiring -->
+    <div id="sheetBackdrop" class="sheet-backdrop"></div>
+
+    <div id="bottomSheet" class="bottom-sheet" aria-hidden="true">
+      <div class="sheet-handle"></div>
+      <h2>Module Actions</h2>
+      <div id="sheet-items">
+        <div class="sheet-item" id="sheet-open-module">Open Module</div>
+        <div class="sheet-item" id="sheet-edit-module">Edit Module</div>
+        <div class="sheet-item" id="sheet-delete-module">Delete Module</div>
+        <div class="sheet-item" id="sheet-start-sync">Run Sync</div>
+      </div>
+    </div>
+
+    <script>
+      // bottom sheet behavior (simple, vanilla)
+      (function(){
+        const sheet = document.getElementById('bottomSheet');
+        const backdrop = document.getElementById('sheetBackdrop');
+        const openBtn = document.getElementById('openSheetBtn');
+        let startY = 0, currentY = 0, isDragging = false;
+
+        function openSheet() {
+          sheet.classList.add('active');
+          backdrop.classList.add('active');
+          sheet.setAttribute('aria-hidden','false');
+        }
+        function closeSheet() {
+          sheet.classList.remove('active');
+          backdrop.classList.remove('active');
+          sheet.setAttribute('aria-hidden','true');
+        }
+
+        if (openBtn) openBtn.addEventListener('click', openSheet);
+        backdrop.addEventListener('click', closeSheet);
+
+        sheet.addEventListener('touchstart', dragStart);
+        sheet.addEventListener('touchmove', dragMove);
+        sheet.addEventListener('touchend', dragEnd);
+        sheet.addEventListener('mousedown', dragStart);
+        window.addEventListener('mousemove', dragMove);
+        window.addEventListener('mouseup', dragEnd);
+
+        function dragStart(e){ isDragging=true; startY = e.touches ? e.touches[0].clientY : e.clientY; sheet.style.transition='none'; }
+        function dragMove(e){ if(!isDragging) return; currentY = e.touches ? e.touches[0].clientY : e.clientY; const diff = Math.max(0, currentY - startY); sheet.style.transform = `translateY(${diff}px)`; }
+        function dragEnd(){ if(!isDragging) return; isDragging=false; sheet.style.transition='transform 0.3s ease'; const diff = currentY - startY; if(diff>120) closeSheet(); else sheet.style.transform='translateY(0)'; }
+
+        // sheet item actions wired to existing functions if available
+        document.getElementById('sheet-open-module').addEventListener('click', ()=>{ closeSheet(); });
+        document.getElementById('sheet-edit-module').addEventListener('click', ()=>{ closeSheet(); document.getElementById('btn-edit-module')?.click(); });
+        document.getElementById('sheet-delete-module').addEventListener('click', ()=>{ closeSheet(); document.getElementById('btn-delete-module')?.click(); });
+        document.getElementById('sheet-start-sync').addEventListener('click', ()=>{ closeSheet(); document.getElementById('btn-sync-manager')?.click(); });
+      })();
+    </script>
+    <!-- Mobile bottom navigation -->
+    <div class="bottom-nav" id="mobile-bottom-nav" style="display:none">
+      <button onclick="document.getElementById('btn-new-module').click()">➕<span>New</span></button>
+      <button onclick="document.getElementById('btn-refresh').click()">🔄<span>Refresh</span></button>
+      <button onclick="document.getElementById('btn-sync-manager').click()">🔁<span>Sync</span></button>
+      <button onclick="document.getElementById('btn-start-server').click()">🌐<span>Server</span></button>
+    </div>
+  </body>
+</html>
+  </body>
+</html>

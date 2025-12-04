@@ -1,0 +1,186 @@
+// API Wrapper - Works in both Electron and Web Browser
+const API = (() => {
+  const isElectron = window.electronAPI !== undefined;
+  const baseURL = isElectron ? '' : '';
+
+  // Helper function for web API calls
+  async function fetchAPI(endpoint, options = {}) {
+    const response = await fetch(baseURL + endpoint, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+      }
+    });
+    return await response.json();
+  }
+
+  return {
+    // Module Management
+    getModules: async () => {
+      if (isElectron) return await window.electronAPI.getModules();
+      return await fetchAPI('/api/modules');
+    },
+
+    createModule: async (moduleData) => {
+      if (isElectron) return await window.electronAPI.createModule(moduleData);
+      const result = await fetchAPI('/api/modules', {
+        method: 'POST',
+        body: JSON.stringify(moduleData)
+      });
+      return result.module;
+    },
+
+    updateModule: async (moduleId, moduleData) => {
+      if (isElectron) return await window.electronAPI.updateModule(moduleId, moduleData);
+      const result = await fetchAPI(`/api/modules/${moduleId}`, {
+        method: 'PUT',
+        body: JSON.stringify(moduleData)
+      });
+      return result.module;
+    },
+
+    deleteModule: async (moduleId) => {
+      if (isElectron) return await window.electronAPI.deleteModule(moduleId);
+      return await fetchAPI(`/api/modules/${moduleId}`, {
+        method: 'DELETE'
+      });
+    },
+
+    getModule: async (moduleId) => {
+      if (isElectron) return await window.electronAPI.getModule(moduleId);
+      const result = await fetchAPI(`/api/modules/${moduleId}`);
+      return result.module;
+    },
+
+    // Online Operations
+    fetchApiMetadata: async (apiUrl, headers) => {
+      if (isElectron) return await window.electronAPI.fetchApiMetadata(apiUrl, headers);
+      return await fetchAPI('/api/online/metadata', {
+        method: 'POST',
+        body: JSON.stringify({ apiUrl, headers })
+      });
+    },
+
+    onlineFetchData: async (moduleId) => {
+      if (isElectron) return await window.electronAPI.onlineFetchData(moduleId);
+      return await fetchAPI(`/api/online/${moduleId}/data`);
+    },
+
+    onlineCreateRecord: async (moduleId, data) => {
+      if (isElectron) return await window.electronAPI.onlineCreateRecord(moduleId, data);
+      return await fetchAPI(`/api/online/${moduleId}/data`, {
+        method: 'POST',
+        body: JSON.stringify(data)
+      });
+    },
+
+    onlineUpdateRecord: async (moduleId, recordId, data) => {
+      if (isElectron) return await window.electronAPI.onlineUpdateRecord(moduleId, recordId, data);
+      return await fetchAPI(`/api/online/${moduleId}/data/${recordId}`, {
+        method: 'PUT',
+        body: JSON.stringify(data)
+      });
+    },
+
+    onlineDeleteRecord: async (moduleId, recordId) => {
+      if (isElectron) return await window.electronAPI.onlineDeleteRecord(moduleId, recordId);
+      return await fetchAPI(`/api/online/${moduleId}/data/${recordId}`, {
+        method: 'DELETE'
+      });
+    },
+
+    // Offline Operations
+    offlineFetchData: async (moduleId) => {
+      if (isElectron) return await window.electronAPI.offlineFetchData(moduleId);
+      return await fetchAPI(`/api/offline/${moduleId}/data`);
+    },
+
+    offlineCreateRecord: async (moduleId, data) => {
+      if (isElectron) return await window.electronAPI.offlineCreateRecord(moduleId, data);
+      return await fetchAPI(`/api/offline/${moduleId}/data`, {
+        method: 'POST',
+        body: JSON.stringify(data)
+      });
+    },
+
+    offlineUpdateRecord: async (moduleId, recordId, data) => {
+      if (isElectron) return await window.electronAPI.offlineUpdateRecord(moduleId, recordId, data);
+      return await fetchAPI(`/api/offline/${moduleId}/data/${recordId}`, {
+        method: 'PUT',
+        body: JSON.stringify(data)
+      });
+    },
+
+    offlineDeleteRecord: async (moduleId, recordId) => {
+      if (isElectron) return await window.electronAPI.offlineDeleteRecord(moduleId, recordId);
+      return await fetchAPI(`/api/offline/${moduleId}/data/${recordId}`, {
+        method: 'DELETE'
+      });
+    },
+
+    offlineAddField: async (moduleId, fieldName, fieldType) => {
+      if (isElectron) return await window.electronAPI.offlineAddField(moduleId, fieldName, fieldType);
+      return await fetchAPI(`/api/offline/${moduleId}/field`, {
+        method: 'POST',
+        body: JSON.stringify({ fieldName, fieldType })
+      });
+    },
+
+    // Sync Operations
+    getSyncMappings: async (sourceModuleId, targetModuleId) => {
+      if (isElectron) return await window.electronAPI.getSyncMappings(sourceModuleId, targetModuleId);
+      return await fetchAPI(`/api/sync/mappings/${sourceModuleId}/${targetModuleId}`);
+    },
+
+    saveSyncConfig: async (syncConfig) => {
+      if (isElectron) return await window.electronAPI.saveSyncConfig(syncConfig);
+      return await fetchAPI('/api/sync/config', {
+        method: 'POST',
+        body: JSON.stringify(syncConfig)
+      });
+    },
+
+    getSyncConfigs: async () => {
+      if (isElectron) return await window.electronAPI.getSyncConfigs();
+      const result = await fetchAPI('/api/sync/configs');
+      return result;
+    },
+
+    executeSync: async (syncConfigId) => {
+      if (isElectron) return await window.electronAPI.executeSync(syncConfigId);
+      return await fetchAPI(`/api/sync/execute/${syncConfigId}`, {
+        method: 'POST'
+      });
+    },
+
+    getSyncStatus: async (syncConfigId) => {
+      if (isElectron) return await window.electronAPI.getSyncStatus(syncConfigId);
+      return await fetchAPI(`/api/sync/status/${syncConfigId}`);
+    },
+
+    // Web Server (Electron only)
+    startWebServer: async () => {
+      if (isElectron) return await window.electronAPI.startWebServer();
+      return { success: false, error: 'Server control only available in desktop app' };
+    },
+
+    stopWebServer: async () => {
+      if (isElectron) return await window.electronAPI.stopWebServer();
+      return { success: false, error: 'Server control only available in desktop app' };
+    },
+
+    getServerStatus: async () => {
+      if (isElectron) return await window.electronAPI.getServerStatus();
+      return { success: false, error: 'Server control only available in desktop app' };
+    },
+
+    // Utility
+    getDataDir: async () => {
+      if (isElectron) return await window.electronAPI.getDataDir();
+      return '/data';
+    },
+
+    isElectron: () => isElectron
+  };
+})();
