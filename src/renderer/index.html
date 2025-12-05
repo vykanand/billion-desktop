@@ -72,9 +72,70 @@
                   ↻ Refresh
                 </button>
                 <!-- settings button removed (not needed) -->
-                <button id="btn-delete-module" class="btn btn-danger">
+                <button
+                  id="btn-delete-module"
+                  class="btn btn-link"
+                  title="Delete module"
+                >
                   🗑 Delete
                 </button>
+              </div>
+            </div>
+
+            <!-- Scanner Modal (responsive for mobile & desktop) -->
+            <div id="scanner-modal" class="modal">
+              <div class="modal-content modal-large">
+                <div class="modal-header">
+                  <h3>Scan QR / Barcode</h3>
+                  <span class="close" id="scanner-close">&times;</span>
+                </div>
+                <div class="modal-body scanner-body">
+                  <div id="scan" class="scan-container">
+                    <video id="vid" class="scan-video" autoplay playsinline></video>
+                    <div id="accessMessage" class="position-absolute top-50 start-50 fw-400 d-flex flex-column align-items-center justify-content-center">
+                      <button id="openCameraBtn" class="openCameraBtn">
+                        <img class="access-icon-img" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTEyIDJDMTMuMSAyIDE0IDIuOSAxNCA0VjE2QzE0IDE3LjEgMTMuMSAxOCA5IDE4QzQuOSAxOCA0IDE3LjEgNCAxNlY0QzQgMi45IDQuOSAyIDYgMkg5QzEwLjEgMiAxMSAyLjkgMTEgNFY2SDR2MTBjMC41IDAgMSAuNCAxIDFoNnptLTMgMTRjMC0uNTUtLjQ1LTEtMS0xcy0xIC40NS0xIDFjMCAuNTUuNDUgMSAxIDFzMS0uNDUgMS0xem0tMi0xMGMwLS41NS40NS0xIDEtMXMxIC40NSAxIDFjMC41NS40NSAxIDEtLjQ1IDFzLTEgLjQ1LTEgMXoiIGZpbGw9IiNmZmYiLz4KPC9zdmc+" alt="Webcam Access Icon">
+                      </button>
+                      <button id="manualDetectBtn" class="btn btn-sm" style="margin-top:8px;margin-left:8px;">Detect Now</button>
+                      <span id="accessMessage-text" class="text-center text-white fs-6">Use your webcam to Scan</span>
+                    </div>
+                    <div id="cameraError" class="position-absolute top-50 start-50 fw-400 d-none text-center text-white">
+                      <p>Camera access denied. Please allow camera permissions and try again.</p>
+                      <button id="retryCameraBtn" class="btn btn-light mt-2">Retry Camera</button>
+                    </div>
+                    <div id="scan-result" class="d-none scan-result-center">
+                      <div class="scan-result-row d-flex flex-column align-items-start gap-2">
+                        <span id='qr-data-type' class="qr-type-label">Type: URL</span>
+                        <a id="url-result" class="text-decoration-underline text-wrap" style="overflow-wrap: break-word;"></a>
+                        <div class="d-flex gap-2">
+                          <button class="fs-6 scan-again btn">Scan again</button>
+                          <button id="use-scanned" class="fs-6 btn btn-success">Use Scanned</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <canvas id="canvas" style="display: none;"></canvas>
+                  <!-- Scanner debug log (visible when camera active) -->
+                  <div id="scanner-debug" class="scanner-debug d-none">
+                    <div id="scanner-debug-header" class="scanner-debug-header">Logs</div>
+                    <div id="scanner-debug-content" class="scanner-debug-content"></div>
+                  </div>
+                </div>
+
+                  </div>
+
+
+
+
+                </div>
+                <div class="modal-footer">
+                  <button id="btn-use-scan" class="btn btn-primary" disabled>
+                    Use Scanned Value
+                  </button>
+                  <button id="btn-close-scanner" class="btn btn-secondary">
+                    Close
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -437,6 +498,87 @@
                 </div>
               </div>
 
+              <div
+                class="tls-section"
+                style="
+                  margin-top: 12px;
+                  border-top: 1px solid #eee;
+                  padding-top: 8px;
+                "
+              >
+                <h4>TLS / HTTPS</h4>
+                <p class="info-text">
+                  Enable HTTPS for the local server. You can provide existing
+                  PEM files or regenerate a self-signed certificate.
+                </p>
+                <div
+                  style="
+                    display: flex;
+                    gap: 8px;
+                    align-items: center;
+                    margin-top: 6px;
+                  "
+                >
+                  <button id="btn-browse-key" class="btn btn-sm">
+                    Browse Key
+                  </button>
+                  <span
+                    id="tls-key-display"
+                    style="font-size: 0.85rem; color: #444"
+                    >(no key selected)</span
+                  >
+                </div>
+                <div
+                  style="
+                    display: flex;
+                    gap: 8px;
+                    align-items: center;
+                    margin-top: 6px;
+                  "
+                >
+                  <button id="btn-browse-cert" class="btn btn-sm">
+                    Browse Cert
+                  </button>
+                  <span
+                    id="tls-cert-display"
+                    style="font-size: 0.85rem; color: #444"
+                    >(no cert selected)</span
+                  >
+                </div>
+
+                <div
+                  style="
+                    display: flex;
+                    gap: 8px;
+                    margin-top: 10px;
+                    align-items: center;
+                  "
+                >
+                  <button id="btn-apply-tls" class="btn btn-primary btn-sm">
+                    Apply TLS Files
+                  </button>
+                  <button
+                    id="btn-regenerate-tls"
+                    class="btn btn-secondary btn-sm"
+                  >
+                    Regenerate Self-Signed
+                  </button>
+                  <button
+                    id="btn-download-ca"
+                    class="btn btn-link btn-sm"
+                    title="Download CA certificate to trust in browser"
+                  >
+                    Download CA Cert
+                  </button>
+                  <span
+                    id="tls-status"
+                    style="margin-left: 8px; font-size: 0.9rem; color: #666"
+                    ><span class="tls-indicator tls-indicator-red"></span>TLS:
+                    disabled</span
+                  >
+                </div>
+              </div>
+
               <div class="info-box warning">
                 <strong>Note:</strong> The server will stop when you close the
                 application. Make sure both devices are on the same network.
@@ -510,6 +652,7 @@
     </div>
 
     <script src="api-wrapper.js"></script>
+    <script src="libs/jsQR.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

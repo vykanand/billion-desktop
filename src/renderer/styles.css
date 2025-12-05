@@ -52,6 +52,101 @@ body {
   z-index: 1200;
 }
 
+/* Scanner debug styles */
+.scanner-debug {
+  /* Place debug logs as a non-overlapping block below the scan area inside the modal.
+     This prevents it from covering the live camera view. */
+  position: relative;
+  right: auto;
+  bottom: auto;
+  width: 100%;
+  max-width: 720px;
+  max-height: 160px;
+  background: rgba(0,0,0,0.85);
+  color: #fff;
+  border-radius: 8px;
+  overflow: hidden;
+  display: none;
+  flex-direction: column;
+  margin: 12px 0 0 0;
+  z-index: 1100;
+  font-size: 12px;
+}
+.scanner-debug-header {
+  background: rgba(255,255,255,0.06);
+  padding: 6px 8px;
+  font-weight: 600;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+}
+.scanner-debug-content {
+  padding: 8px;
+  overflow-y: auto;
+  flex: 1;
+}
+.scanner-debug-content div { margin-bottom:6px }
+.scanner-debug.show { display: flex }
+
+/* Make the manual detect button more visible inside the access message area */
+#manualDetectBtn {
+  display: inline-block !important;
+  background: #ffffff !important;
+  color: #111 !important;
+  border: 1px solid #ddd !important;
+  padding: 6px 10px !important;
+  border-radius: 6px !important;
+  margin-top: 8px !important;
+  margin-left: 8px !important;
+  cursor: pointer !important;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+}
+/* Scanner modal styles */
+#scanner-video {
+  width: 100%;
+  max-height: 60vh;
+  background: #000;
+  border-radius: 6px;
+}
+.scanner-controls {
+  display:flex;
+  gap:8px;
+  margin-top:10px;
+}
+.scanner-body { display:flex; flex-direction:column; align-items:stretch; gap:8px }
+#scanner-status { margin-top:8px; font-size:0.9rem }
+
+/* Ensure scanner modal is on top of other UI */
+#scanner-modal {
+  z-index: 99999; /* higher than other modals and nav bars */
+}
+
+#scanner-modal .modal-content {
+  position: relative;
+  z-index: 100000; /* ensure content is above overlay/backdrop */
+  width: 98%;
+  max-width: 1100px;
+}
+
+/* Desktop scanner UI */
+#scanner-desktop { display: block; }
+.desktop-input-row { display:flex; gap:8px; align-items:center }
+#scanner-desktop-input { flex:1; padding: 10px; border:1px solid #ced4da; border-radius:6px; font-size:1rem }
+#scanner-image-preview { border:1px solid #ddd; padding:4px; background:#fff }
+#scanner-mini-video { border-radius:6px }
+
+/* When modal opens on mobile, we'll show the mobile video full-screen; hide desktop extras */
+@media (max-width: 800px) {
+  #scanner-desktop { display: none !important; }
+  #scanner-mobile { display: block !important; }
+  #scanner-video { max-height: 70vh; }
+}
+
+/* On wider screens, prefer desktop input window; keep mobile video available when explicit webcam chosen */
+@media (min-width: 801px) {
+  #scanner-mobile { display: none; }
+  #scanner-desktop { display: block; }
+  #scanner-mini-video { display: none; }
+}
+
 .mobile-nav-btn {
   background: transparent;
   border: none;
@@ -271,6 +366,16 @@ body {
   transition: all 0.2s;
   outline: none;
 }
+
+.btn-link {
+  background: transparent;
+  border: none;
+  padding: 0.2rem 0.4rem;
+  color: #dc3545;
+  cursor: pointer;
+  font-size: 0.95rem;
+}
+.btn-link:hover { text-decoration: underline; }
 
 .btn:hover {
   transform: translateY(-1px);
@@ -787,3 +892,217 @@ body {
 .bottom-sheet.active { transform: translateY(0); }
 .sheet-handle { width: 60px; height: 6px; background: #ccc; border-radius: 3px; margin: 10px auto 20px; }
 .sheet-item { padding: 14px 10px; border-bottom: 1px solid #eee; font-size: 16px; }
+
+/* TLS Status Indicator */
+.tls-indicator {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.tls-indicator-green {
+  background-color: #28a745;
+}
+.tls-indicator-red {
+  background-color: #dc3545;
+}
+
+/* Scanner Overlay */
+.scanner-video-container {
+  position: relative;
+  display: inline-block;
+}
+.scanner-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+/* Scanner styles from the webpage */
+.scan-container {
+  max-height: 60vh;
+  height: auto;
+  min-height: 25vh;
+  border-radius: 12px;
+  background: #1E1E1E !important;
+  max-width: 1200px;
+  width: 100%;
+  overflow: hidden;
+  position: relative;
+  margin: auto;
+  box-sizing: border-box;
+  transition: max-height 0.3s ease-in-out;
+}
+
+.scan-container.height-60 {
+  max-height: 60vh !important;
+}
+
+.scan-container.height-30 {
+  max-height: 30vh !important;
+}
+
+.scan-container > .scan-video {
+  width: 100%;
+  height: auto;
+  object-fit: cover;
+  background: #1E1E1E;
+  display: block;
+  box-sizing: border-box;
+  border-radius: 12px;
+}
+
+#accessMessage {
+  transform: translate(-50%, -50%);
+}
+
+.scan-again {
+  background: #fff !important;
+  color: #313231 !important;
+  border: 1px solid #E4E5E7 !important;
+  box-shadow: none !important;
+}
+
+.scan-again:hover {
+  background: #fff !important;
+  color: #313231 !important;
+  border: 1px solid #313231 !important;
+  box-shadow: none !important;
+}
+
+.openCameraBtn {
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 2px 16px rgba(0,0,0,0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  margin: auto auto 16px auto;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+}
+
+.access-icon-img {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.openCameraBtn:hover,
+.openCameraBtn:focus {
+  background: #fff !important;
+  box-shadow: 0 2px 16px rgba(0,0,0,0.08) !important;
+}
+
+#scan-result.scan-result-center {
+  min-height: 100px;
+  margin: 0;
+  max-width: 400px;
+  border-radius: 12px;
+  box-shadow: 0 2px 16px rgba(0,0,0,0.12);
+  padding: 32px 16px;
+  position: absolute;
+  top: 50%;
+  left: 32px;
+  transform: translateY(-50%);
+  z-index: 10;
+  background: transparent !important;
+}
+
+.scan-result-row {
+  width: 100%;
+}
+
+.scan-result-row .qr-type-label {
+  margin-bottom: 0;
+}
+
+.scan-result-row {
+  margin-bottom: 0;
+  white-space: nowrap;
+  align-self: flex-start;
+  margin-left: 0 !important;
+  padding-left: 0 !important;
+}
+
+.qr-type-label {
+  margin-bottom: 8px;
+  text-align: left;
+}
+
+#scan-result a {
+  color: #fff !important;
+  font-size: 18px;
+  margin-bottom: 16px;
+  display: block;
+  text-align: left;
+  text-decoration: none;
+}
+
+#scan-result a.url-result {
+  text-decoration: underline;
+}
+
+#qr-data-type {
+  color: #BEF392 !important;
+}
+
+.scan-result-row .qr-type-label {
+  margin-bottom: 8px;
+}
+
+.scan-result-row #url-result {
+  margin-bottom: 40px;
+  margin-top: 12px;
+  word-break: break-all;
+  max-width: 100%;
+  display: block;
+}
+
+.scan-result-row .scan-again {
+  margin-top: 12px;
+}
+
+#scan-result .scan-again {
+  margin-bottom: 24px;
+  align-self: center;
+  background: #1E1E1E !important;
+  color: #fff !important;
+  border: 1px solid #fff !important;
+  box-shadow: none !important;
+  transition: background 0.2s, border 0.2s;
+}
+
+#scan-result .scan-again:hover {
+  background: #232323 !important;
+  color: #fff !important;
+  border: 2px solid #BEF392 !important;
+  box-shadow: none !important;
+}
+
+.qr-type-label {
+  margin-bottom: 8px;
+  text-align: left;
+}
+
+#scan-result a {
+  color: #fff !important;
+  font-size: 18px;
+  margin-bottom: 16px;
+  display: block;
+  text-align: left;
+  text-decoration: none;
+}
+
+#scan-result a.url-result {
+  text-decoration: underline;
+}
+
+#qr-data-type {
+  color: #BEF392 !important;
+}

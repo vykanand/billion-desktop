@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fsSync = require('fs');
 const ModuleManager = require('./modules/ModuleManager');
@@ -6,6 +6,12 @@ const OnlineService = require('./services/OnlineService');
 const OfflineService = require('./services/OfflineService');
 const SyncService = require('./services/SyncService');
 const WebServerService = require('./services/WebServerService');
+const { createDbClient } = require('./db/sqliteWasm');
+
+// Disable Chromium cache to avoid permission issues on Windows
+app.commandLine.appendSwitch('--disable-cache');
+app.commandLine.appendSwitch('--disable-gpu-shader-disk-cache');
+app.commandLine.appendSwitch('--disable-background-timer-throttling');
 
 let mainWindow = null;
 let moduleManager = null;
@@ -15,6 +21,20 @@ let syncService = null;
 let webServerService = null;
 
 const DATA_DIR = path.join(app.getPath('userData'), 'data');
+// Use the renderer folder's sakila.db file as the single SQLite store
+const DB_PATH = path.join(__dirname, '..', 'renderer', 'sakila.db');
+
+// Ensure DB file exists (touch) so services can open it
+try {
+  const dbDir = path.dirname(DB_PATH);
+  if (!fsSync.existsSync(dbDir)) fsSync.mkdirSync(dbDir, { recursive: true });
+  if (!fsSync.existsSync(DB_PATH)) {
+    // create empty file; better-sqlite3 will initialize the DB
+    fsSync.writeFileSync(DB_PATH, '');
+  }
+} catch (e) {
+  console.warn('Could not ensure sakila.db exists:', e?.message || e);
+}
 
 // Ensure data directory exists
 if (!fsSync.existsSync(DATA_DIR)) {
@@ -40,11 +60,14 @@ function createWindow() {
   }
 }
 
-app.whenReady().then(() => {
-  // Initialize services
-  moduleManager = new ModuleManager(DATA_DIR);
+app.whenReady().then(async () => {
+  // Initialize sql.js backed DB client and services
+  const dbClient = await createDbClient(DB_PATH);
+
+  // Pass dbClient into services that need storage access
+  moduleManager = new ModuleManager(dbClient);
   onlineService = new OnlineService();
-  offlineService = new OfflineService(DATA_DIR);
+  offlineService = new OfflineService(dbClient);
   syncService = new SyncService(onlineService, offlineService);
   webServerService = new WebServerService(moduleManager, onlineService, offlineService, syncService);
 
@@ -152,8 +175,8 @@ ipcMain.handle('offline-delete-record', async (event, moduleId, recordId) => {
 ipcMain.handle('offline-add-field', async (event, moduleId, fieldName, fieldType) => {
   const module = await moduleManager.getModule(moduleId);
   const result = await offlineService.addField(module, fieldName, fieldType);
-  // Persist updated module config back to modules.json
-  if (result && result.success) {
+  // Persist updated module config back to storage
+  if (result?.success) {
     try {
       await moduleManager.updateModule(moduleId, module);
     } catch (err) {
@@ -203,6 +226,26 @@ ipcMain.handle('start-web-server', (event, displayAddress) => {
   return webServerService.startServer();
 });
 
+ipcMain.handle('set-web-server-tls', (event, tlsOptions) => {
+  try {
+    if (!webServerService) return { success: false, error: 'WebServerService not initialized' };
+    const result = webServerService.setTLSOptions(tlsOptions || {});
+    return result;
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('regenerate-web-server-tls', async () => {
+  try {
+    if (!webServerService) return { success: false, error: 'WebServerService not initialized' };
+    const result = await webServerService.regenerateTLS();
+    return result;
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
 ipcMain.handle('stop-web-server', () => {
   return webServerService.stopServer();
 });
@@ -226,10 +269,34 @@ ipcMain.handle('regenerate-server-info', async (event, displayAddress) => {
   }
 });
 
+ipcMain.handle('get-ca-cert', () => {
+  try {
+    const caCertPath = path.join(DATA_DIR, 'ca-cert.pem');
+    if (fsSync.existsSync(caCertPath)) {
+      const cert = fsSync.readFileSync(caCertPath, 'utf-8');
+      return { success: true, cert };
+    } else {
+      return { success: false, error: 'CA certificate not found' };
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
 ipcMain.handle('get-local-ips', () => {
   try {
+    if (!webServerService) return { success: false, error: 'Service not ready' };
     return { success: true, ips: webServerService.getLocalIPAddresses() };
   } catch (err) {
     return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('show-open-dialog', async (event, options) => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow, options);
+    return result;
+  } catch (err) {
+    return { canceled: true, error: err.message };
   }
 });

@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Simple QR Scanner Demo</title>
+    <style>
+      body {
+        font-family: Arial, Helvetica, sans-serif;
+        margin: 0;
+        padding: 20px;
+        background: #f5f5f5;
+      }
+      .btn {
+        display: inline-block;
+        padding: 10px 14px;
+        border-radius: 6px;
+        background: #1976d2;
+        color: #fff;
+        border: none;
+        cursor: pointer;
+      }
+      .btn.secondary {
+        background: #4caf50;
+      }
+      .output {
+        margin-top: 16px;
+        font-size: 16px;
+      }
+
+      /* Modal */
+      .modal {
+        position: fixed;
+        inset: 0;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, 0.6);
+        z-index: 1000;
+      }
+      .modal.active {
+        display: flex;
+      }
+      .modal-content {
+        width: 90%;
+        max-width: 800px;
+        background: #fff;
+        border-radius: 8px;
+        padding: 12px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+      }
+      .modal-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 8px;
+      }
+      .modal-body {
+        position: relative;
+      }
+      video {
+        width: 100%;
+        height: auto;
+        border-radius: 6px;
+        background: #000;
+      }
+      #canvas {
+        display: none;
+      }
+      .controls {
+        margin-top: 8px;
+        display: flex;
+        gap: 8px;
+      }
+      .notice {
+        margin-top: 8px;
+        color: #333;
+      }
+      .result {
+        margin-top: 10px;
+        padding: 8px;
+        background: #e8f5e9;
+        border-radius: 6px;
+        color: #085;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>Simple QR Scanner Demo</h2>
+    <p>
+      This is a minimal single-file demo that opens the camera, scans for QR
+      codes using jsQR from a CDN, and prints the scanned text below.
+    </p>
+    <button id="openBtn" class="btn">Open Scanner</button>
+    <button id="openManualBtn" class="btn secondary">Open & Detect Once</button>
+
+    <div class="output">
+      <strong>Scanned text:</strong>
+      <div id="scannedText" class="result">(none)</div>
+    </div>
+
+    <div id="modal" class="modal">
+      <div class="modal-content">
+        <div class="modal-header">
+          <strong>Camera Scanner</strong>
+          <button id="closeBtn" class="btn">Close</button>
+        </div>
+        <div class="modal-body">
+          <video id="video" playsinline></video>
+          <canvas id="canvas"></canvas>
+          <div class="controls">
+            <button id="detectBtn" class="btn">Detect Now</button>
+            <button id="stopBtn" class="btn">Stop</button>
+          </div>
+          <div id="status" class="notice">Status: idle</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Use jsQR from CDN (online) -->
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+
+    <script>
+      // Simple scanner demo
+      const openBtn = document.getElementById("openBtn");
+      const openManualBtn = document.getElementById("openManualBtn");
+      const modal = document.getElementById("modal");
+      const closeBtn = document.getElementById("closeBtn");
+      const video = document.getElementById("video");
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+      const detectBtn = document.getElementById("detectBtn");
+      const stopBtn = document.getElementById("stopBtn");
+      const status = document.getElementById("status");
+      const scannedText = document.getElementById("scannedText");
+
+      let stream = null;
+      let rafId = null;
+
+      function setStatus(t) {
+        status.textContent = "Status: " + t;
+      }
+
+      async function startCamera() {
+        if (stream) return;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "environment" },
+            audio: false,
+          });
+          video.srcObject = stream;
+          await video.play();
+          setStatus("camera started");
+          // start scanning loop
+          rafId = requestAnimationFrame(scanLoop);
+        } catch (e) {
+          console.error(e);
+          setStatus("camera error: " + (e && e.message ? e.message : e));
+        }
+      }
+
+      function stopCamera() {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (stream) {
+          stream.getTracks().forEach((t) => t.stop());
+          stream = null;
+        }
+        try {
+          video.pause();
+          video.srcObject = null;
+        } catch (e) {}
+        setStatus("stopped");
+      }
+
+      function closeModal() {
+        modal.classList.remove("active");
+        stopCamera();
+      }
+
+      function openModal() {
+        modal.classList.add("active");
+        setStatus("opening...");
+        startCamera();
+      }
+
+      function scanLoop() {
+        if (!video || video.readyState !== HTMLMediaElement.HAVE_ENOUGH_DATA) {
+          rafId = requestAnimationFrame(scanLoop);
+          return;
+        }
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        if (typeof jsQR === "undefined") {
+          setStatus("jsQR not loaded");
+          rafId = requestAnimationFrame(scanLoop);
+          return;
+        }
+        const code = jsQR(imageData.data, imageData.width, imageData.height);
+        if (code) {
+          // Found a code
+          scannedText.textContent = code.data;
+          setStatus("code detected");
+          // stop after detection so user can read
+          stopCamera();
+          modal.classList.remove("active");
+          return;
+        }
+        setStatus("scanning...");
+        rafId = requestAnimationFrame(scanLoop);
+      }
+
+      async function detectNowOnce() {
+        if (!stream) {
+          // open camera first
+          await startCamera();
+          // wait a frame for video to have data
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        if (video.readyState !== HTMLMediaElement.HAVE_ENOUGH_DATA) {
+          setStatus("video not ready");
+          return;
+        }
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        if (typeof jsQR === "undefined") {
+          setStatus("jsQR not loaded");
+          return;
+        }
+        const code = jsQR(imageData.data, imageData.width, imageData.height);
+        if (code) {
+          scannedText.textContent = code.data;
+          setStatus("detected");
+          stopCamera();
+        } else {
+          setStatus("no code detected");
+        }
+      }
+
+      openBtn.addEventListener("click", () => {
+        scannedText.textContent = "(none)";
+        openModal();
+      });
+      openManualBtn.addEventListener("click", async () => {
+        scannedText.textContent = "(none)";
+        openModal();
+        await new Promise((r) => setTimeout(r, 400));
+        detectNowOnce();
+      });
+      closeBtn.addEventListener("click", closeModal);
+      stopBtn.addEventListener("click", () => {
+        stopCamera();
+        setStatus("stopped by user");
+      });
+      detectBtn.addEventListener("click", detectNowOnce);
+
+      // Cleanup on page hide
+      window.addEventListener("beforeunload", () => stopCamera());
+    </script>
+  </body>
+</html>

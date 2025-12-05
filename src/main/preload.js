@@ -37,7 +37,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getServerStatus: () => ipcRenderer.invoke('get-server-status'),
   getLocalIPs: () => ipcRenderer.invoke('get-local-ips'),
   regenerateServerInfo: (displayAddress) => ipcRenderer.invoke('regenerate-server-info', displayAddress),
+  setWebServerTLS: (tlsOptions) => ipcRenderer.invoke('set-web-server-tls', tlsOptions),
+  regenerateWebServerTLS: () => ipcRenderer.invoke('regenerate-web-server-tls'),
+  getCACert: () => ipcRenderer.invoke('get-ca-cert'),
 
   // Utility
-  getDataDir: () => ipcRenderer.invoke('get-data-dir')
+  getDataDir: () => ipcRenderer.invoke('get-data-dir'),
+  showOpenDialog: (options) => ipcRenderer.invoke('show-open-dialog', options)
 });

@@ -1,3 +1,4 @@
+
 // State Management
 let currentModule = null;
 let currentRecord = null;
@@ -7,6 +8,19 @@ let serverRunning = false;
 let currentPage = 0;
 let pageSize = 50;
 let totalRecords = 0;
+
+// jsQR is provided as a global UMD script loaded in index.html
+
+// Update TLS status indicator
+function updateTLSStatus(enabled, text = null) {
+  const tlsStatusEl = document.getElementById('tls-status');
+  if (!tlsStatusEl) return;
+  const indicator = tlsStatusEl.querySelector('.tls-indicator');
+  if (indicator) {
+    indicator.className = `tls-indicator ${enabled ? 'tls-indicator-green' : 'tls-indicator-red'}`;
+  }
+  tlsStatusEl.innerHTML = `<span class="tls-indicator ${enabled ? 'tls-indicator-green' : 'tls-indicator-red'}"></span>${text || (enabled ? 'TLS: enabled' : 'TLS: disabled')}`;
+}
 
 // Initialize App
 document.addEventListener('DOMContentLoaded', async () => {
@@ -27,6 +41,1120 @@ function updateUIForEnvironment() {
   } catch (e) {
     // ignore in web context
   }
+// Scanner functions (ensure global access)
+window.__scannerStream = null;
+window.__barcodeDetector = null;
+window.__scannerRunning = false;
+window.__scannerAnimation = null;
+window.__lastScanValue = '';
+window.__scannerTargetField = null;
+
+// Debug logging helper
+window.scannerLog = function(message, level = 'info') {
+  const timestamp = new Date().toLocaleTimeString();
+  const logMessage = `[${timestamp}] ${message}`;
+  
+  // Console log
+  if (level === 'error') {
+    console.error(logMessage);
+  } else if (level === 'warn') {
+    console.warn(logMessage);
+  } else {
+    console.log(logMessage);
+  }
+  
+  // Screen log
+  const debugDiv = document.getElementById('scanner-debug');
+  const debugContent = document.getElementById('scanner-debug-content');
+  if (debugDiv && debugContent) {
+    debugDiv.style.display = 'block';
+    const logEntry = document.createElement('div');
+    logEntry.style.margin = '2px 0';
+    logEntry.style.color = level === 'error' ? '#d32f2f' : level === 'warn' ? '#f57c00' : '#1976d2';
+    logEntry.textContent = logMessage;
+    debugContent.appendChild(logEntry);
+    
+    // Auto-scroll to bottom
+    debugDiv.scrollTop = debugDiv.scrollHeight;
+    
+    // Limit log entries to prevent memory issues
+    while (debugContent.children.length > 50) {
+      debugContent.removeChild(debugContent.firstChild);
+    }
+  }
+};
+
+// jsQR scanner variables
+let isResultHidden = true;
+const scanAgainBtn = document.querySelector(".scan-again");
+const scanResult = document.getElementById("scan-result");
+const qrDataType = document.getElementById("qr-data-type");
+const scan = document.getElementById("scan");
+const video = document.getElementById("vid");
+const accessMessage = document.getElementById("accessMessage");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+let mediaDevices = navigator.mediaDevices;
+let videoConstraints = {
+  video: {
+    facingMode: isMobileDevice() ? "environment" : "user"
+  },
+  audio: false
+};
+let videoStream = null;
+let scanTimeout = null;
+let frameCounter = 0; // used to throttle verbose frame logs
+
+function initScanner() {
+  if (scanAgainBtn) {
+    scanAgainBtn.addEventListener("click", () => {
+      scanResult.classList.add("d-none");
+      scan.classList.remove("height-30", "height-60");
+      isResultHidden = true;
+      openCameraAndScan();
+    });
+  }
+  document.getElementById("openCameraBtn").addEventListener("click", function() {
+    openCameraAndScan();
+  });
+  document.getElementById("accessMessage-text").addEventListener("click", function() {
+    openCameraAndScan();
+  });
+  document.getElementById("retryCameraBtn").addEventListener("click", function() {
+    openCameraAndScan();
+  });
+  const manualBtn = document.getElementById('manualDetectBtn');
+  if (manualBtn) {
+    manualBtn.addEventListener('click', function() {
+      scannerLog('Manual detect pressed', 'info');
+      detectNow();
+    });
+  }
+
+  // If page does not contain a manual detect button, inject a small one
+  if (!manualBtn) {
+    try {
+      const injected = document.createElement('button');
+      injected.id = 'manualDetectBtn';
+      injected.type = 'button';
+      injected.className = 'manual-detect-btn';
+      injected.textContent = 'Detect Now';
+      injected.style.position = 'absolute';
+      injected.style.right = '12px';
+      injected.style.bottom = '12px';
+      injected.style.zIndex = '1200';
+      injected.style.padding = '8px 12px';
+      injected.style.background = '#ffffffcc';
+      injected.style.border = '1px solid #ddd';
+      injected.style.borderRadius = '6px';
+      injected.style.cursor = 'pointer';
+      injected.addEventListener('click', function() {
+        scannerLog('Injected manual detect pressed', 'info');
+        // If camera not streaming, open it first and then run a single-frame detect
+        if (video && video.readyState === video.HAVE_ENOUGH_DATA) {
+          detectNow();
+        } else {
+          // open camera and after metadata load do a single-frame detect
+          openCameraAndScan();
+          const once = function() {
+            detectNow();
+            video.removeEventListener('loadedmetadata', once);
+          };
+          video.addEventListener('loadedmetadata', once, { once: true });
+        }
+      });
+      // append to scan container if present, otherwise body
+      const scanContainer = document.getElementById('scan');
+      (scanContainer || document.body).appendChild(injected);
+    } catch (e) {
+      scannerLog('Failed to inject manualDetectBtn: ' + (e?.message || e), 'warn');
+    }
+  }
+  document.getElementById("use-scanned").addEventListener("click", function() {
+    const code = document.getElementById("url-result").innerText;
+    if (window.__scannerTargetField) {
+      const target = document.getElementById(window.__scannerTargetField);
+      if (target) {
+        target.value = code;
+      }
+    }
+    closeScannerModal();
+  });
+}
+
+function openCameraAndScan() {
+  // Prevent starting another stream if one already exists
+  if (videoStream) {
+    scannerLog('openCameraAndScan called but stream already active', 'debug');
+    return;
+  }
+  if (scanTimeout) clearTimeout(scanTimeout);
+  scanTimeout = setTimeout(() => {
+    if (isResultHidden) {
+      scannerLog('Scan timeout', 'warn');
+    }
+  }, 20000);
+  mediaDevices
+    .getUserMedia(videoConstraints)
+    .then((stream) => {
+      video.srcObject = stream;
+      videoStream = stream;
+      video.addEventListener("loadedmetadata", () => {
+        video.play();
+        accessMessage.classList.add("d-none");
+        // show debug panel when camera is active
+        const debugDiv = document.getElementById('scanner-debug');
+        if (debugDiv) { debugDiv.classList.remove('d-none'); debugDiv.classList.add('show'); }
+        scannerLog('Camera stream started', 'info');
+        requestAnimationFrame(scanQRCode);
+      }, { once: true });
+    })
+    .catch((error) => {
+      accessMessage.classList.remove("d-none");
+      video.srcObject = null;
+      scannerLog('Error accessing camera: ' + (error?.message || error), 'error');
+      const cameraError = document.getElementById("cameraError");
+      cameraError.classList.remove("d-none");
+    });
+}
+
+// Run a single-frame detection immediately (manual or programmatic)
+// Ensure `jsQR` is available in renderer by dynamically loading vendor script(s) when needed.
+window.__jsQRLoaderPromise = null;
+function ensureJsQRAvailable(timeout = 4000) {
+  if (typeof jsQR !== 'undefined') return Promise.resolve();
+  if (window.__jsQRLoaderPromise) return window.__jsQRLoaderPromise;
+
+  window.__jsQRLoaderPromise = new Promise((resolve, reject) => {
+    const candidates = [];
+    try {
+      if (location && location.protocol && location.protocol.startsWith('http')) {
+        // Prefer local copies bundled with the app first (works offline and in dev).
+        candidates.push(location.origin + '/libs/jsQR.js');
+        candidates.push(location.origin + '/libs/jsQR.min.js');
+        // root-relative and relative fallbacks
+        candidates.push('/libs/jsQR.js');
+        candidates.push('libs/jsQR.js');
+        candidates.push('./libs/jsQR.js');
+        // Finally try the hosted CDN / external copy as a fallback
+        candidates.push('https://www.the-qrcode-generator.com/wp-content/themes/tqrcg/js/bundle/jsQR.min.js');
+      } else {
+        // file:// (Electron) or unknown: try relative to index.html and packaged libs first
+        candidates.push('libs/jsQR.js');
+        candidates.push('./libs/jsQR.js');
+        candidates.push('/libs/jsQR.js');
+        // try origin-based paths if available
+        try { candidates.push(location.origin + '/libs/jsQR.js'); } catch(e) {}
+        // external fallback last
+        candidates.push('https://www.the-qrcode-generator.com/wp-content/themes/tqrcg/js/bundle/jsQR.min.js');
+      }
+    } catch (e) {
+      candidates.push('libs/jsQR.js');
+    }
+
+    // Determine which candidates are considered 'local' (non-remote)
+    const localCandidates = candidates.filter(c => {
+      try {
+        // treat same-origin or relative paths as local
+        return (!c.startsWith('http') || (location && location.origin && c.startsWith(location.origin)));
+      } catch (e) {
+        return !c.startsWith('http');
+      }
+    });
+    let localFailedCount = 0;
+    let loggedLocalFallbackNotice = false;
+
+    let tried = 0;
+    function tryNext() {
+      if (typeof jsQR !== 'undefined') return resolve();
+      if (tried >= candidates.length) {
+        // fallback: try fetching file contents and injecting as blob
+        const fallbackUrl = candidates[0] || 'libs/jsQR.js';
+        scannerLog('Attempting fetch+blob fallback for jsQR from ' + fallbackUrl, 'info');
+        fetch(fallbackUrl + (fallbackUrl.indexOf('?') === -1 ? '?v=' + Date.now() : '&v=' + Date.now()))
+          .then(res => {
+            if (!res.ok) throw new Error('Fetch failed: ' + res.status);
+            return res.text();
+          })
+          .then(text => {
+            const blob = new Blob([text], { type: 'application/javascript' });
+            const blobUrl = URL.createObjectURL(blob);
+            const script = document.createElement('script');
+            script.src = blobUrl;
+            script.onload = () => {
+              URL.revokeObjectURL(blobUrl);
+              if (typeof jsQR !== 'undefined') return resolve();
+              if (window.jsQR && typeof window.jsQR.default === 'function') {
+                window.jsQR = window.jsQR.default;
+                return resolve();
+              }
+              // Fallback: try CommonJS require (Electron with nodeIntegration)
+              try {
+                if (typeof require === 'function') {
+                  const mod = require('jsqr');
+                  if (mod) {
+                    window.jsQR = mod.default || mod;
+                    scannerLog('Mapped CommonJS require("jsqr") to jsQR global', 'info');
+                    return resolve();
+                  }
+                }
+              } catch (e) {
+                // ignore
+              }
+              return reject(new Error('Fetched jsQR but global not set'));
+            };
+            script.onerror = (e) => {
+              URL.revokeObjectURL(blobUrl);
+              reject(new Error('Failed to execute fetched jsQR'));
+            };
+            document.head.appendChild(script);
+          })
+          .catch(err => {
+            window.__jsQRLoaderPromise = null;
+            reject(err);
+          });
+        return;
+      }
+      const src = candidates[tried++];
+      scannerLog('Attempting to load jsQR from ' + src, 'info');
+      const script = document.createElement('script');
+      script.src = src + (src.indexOf('?') === -1 ? '?v=' + Date.now() : '&v=' + Date.now());
+      script.async = true;
+      const timer = setTimeout(() => {
+        script.onload = null;
+        script.onerror = null;
+        try { script.remove(); } catch (e) {}
+        // if this was a local candidate, mark a local failure
+        try {
+          if (localCandidates.includes(src)) localFailedCount++;
+        } catch (e) {}
+        tryNext();
+      }, timeout);
+      script.onload = () => {
+        clearTimeout(timer);
+        if (typeof jsQR !== 'undefined') {
+          scannerLog('Loaded jsQR from ' + src, 'info');
+          return resolve();
+        }
+        if (window.jsQR && typeof window.jsQR.default === 'function') {
+          window.jsQR = window.jsQR.default;
+          scannerLog('Mapped jsQR.default to jsQR global', 'info');
+          return resolve();
+        }
+        // Fallback: try CommonJS require (Electron with nodeIntegration)
+        try {
+          if (typeof require === 'function') {
+            const mod = require('jsqr');
+            if (mod) {
+              window.jsQR = mod.default || mod;
+              scannerLog('Mapped CommonJS require("jsqr") to jsQR global', 'info');
+              try { script.remove(); } catch (e) {}
+              return resolve();
+            }
+          }
+        } catch (e) {
+          // ignore
+        }
+        try { script.remove(); } catch (e) {}
+        // If this is a local candidate failure, increment counter
+        try {
+          if (localCandidates.includes(src)) localFailedCount++;
+        } catch (e) {}
+
+        // If all local candidates have been attempted and failed, log that we are moving to external fallbacks
+        try {
+          if (!loggedLocalFallbackNotice && localCandidates.length > 0 && localFailedCount >= localCandidates.length) {
+            scannerLog('All local jsQR candidates failed to load; attempting external fallbacks.', 'warn');
+            loggedLocalFallbackNotice = true;
+          }
+        } catch (e) {}
+
+        tryNext();
+      };
+      script.onerror = () => {
+        clearTimeout(timer);
+        script.onload = null;
+        script.onerror = null;
+        try { script.remove(); } catch (e) {}
+        scannerLog('Failed to load jsQR from ' + src, 'warn');
+        try {
+          if (localCandidates.includes(src)) localFailedCount++;
+        } catch (e) {}
+        try {
+          if (!loggedLocalFallbackNotice && localCandidates.length > 0 && localFailedCount >= localCandidates.length) {
+            scannerLog('All local jsQR candidates failed to load; attempting external fallback(s).', 'warn');
+            loggedLocalFallbackNotice = true;
+          }
+        } catch (e) {}
+        tryNext();
+      };
+      document.head.appendChild(script);
+    }
+    tryNext();
+  });
+  return window.__jsQRLoaderPromise;
+}
+
+async function detectNow() {
+  try {
+    if (!video || video.readyState !== video.HAVE_ENOUGH_DATA) {
+      scannerLog('Video not ready for detectNow()', 'warn');
+      showScanNotification('Camera not ready for manual detection', true, true);
+      return;
+    }
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    scannerLog(`Performing single-frame jsQR detection (w:${canvas.width} h:${canvas.height})`, 'info');
+    try {
+      await ensureJsQRAvailable();
+    } catch (e) {
+      const msg = 'Failed to load jsQR for manual detection: ' + (e && e.message ? e.message : String(e));
+      scannerLog(msg, 'error');
+      showScanNotification(msg, true, true);
+      return;
+    }
+    const code = (typeof jsQR !== 'undefined') ? jsQR(imageData.data, canvas.width, canvas.height) : null;
+    if (code) {
+      scannerLog('Manual detect: QR found: ' + code.data, 'info');
+      handleDetectedCode(code);
+    } else {
+      scannerLog('Manual detect: no QR found in frame', 'warn');
+      showScanNotification('No QR code detected in the frame', true, false);
+    }
+  } catch (err) {
+    const msg = 'detectNow error: ' + (err?.message || err);
+    scannerLog(msg, 'error');
+    showScanNotification(msg, true, true);
+  }
+}
+
+// Show a temporary notification near the scan area. level: isError flag styles it.
+function showScanNotification(text, autoHide = true, isError = false) {
+  try {
+    const scanContainer = document.getElementById('scan') || document.body;
+    let notif = document.getElementById('scan-notification');
+    if (!notif) {
+      notif = document.createElement('div');
+      notif.id = 'scan-notification';
+      notif.style.position = 'absolute';
+      notif.style.top = '12px';
+      notif.style.left = '50%';
+      notif.style.transform = 'translateX(-50%)';
+      notif.style.zIndex = '1250';
+      notif.style.background = isError ? '#b00020' : '#222';
+      notif.style.color = '#fff';
+      notif.style.padding = '10px 14px';
+      notif.style.borderRadius = '8px';
+      notif.style.boxShadow = '0 6px 18px rgba(0,0,0,0.3)';
+      notif.style.maxWidth = 'min(90%, 720px)';
+      notif.style.overflow = 'hidden';
+      notif.style.display = 'flex';
+      notif.style.gap = '8px';
+      notif.style.alignItems = 'center';
+      const textSpan = document.createElement('span');
+      textSpan.id = 'scan-notification-text';
+      textSpan.style.flex = '1 1 auto';
+      const copyBtn = document.createElement('button');
+      copyBtn.textContent = 'Copy';
+      copyBtn.style.background = '#fff';
+      copyBtn.style.color = '#000';
+      copyBtn.style.border = 'none';
+      copyBtn.style.padding = '6px 10px';
+      copyBtn.style.borderRadius = '6px';
+      copyBtn.style.cursor = 'pointer';
+      copyBtn.addEventListener('click', () => {
+        try { navigator.clipboard.writeText(document.getElementById('scan-notification-text').textContent); scannerLog('Copied notification text', 'info'); }
+        catch(e){ scannerLog('Clipboard copy failed: '+(e?.message||e), 'warn'); }
+      });
+      notif.appendChild(textSpan);
+      notif.appendChild(copyBtn);
+      (scanContainer || document.body).appendChild(notif);
+    }
+    const textSpan = document.getElementById('scan-notification-text');
+    if (textSpan) textSpan.textContent = text;
+    notif.style.opacity = '1';
+    notif.style.transition = 'opacity 0.35s ease';
+    if (autoHide) setTimeout(() => { try { notif.style.opacity = '0'; setTimeout(()=>notif.remove(),400); } catch(e){} }, 6000);
+  } catch (e) {
+    scannerLog('showScanNotification failed: ' + (e?.message || e), 'warn');
+  }
+}
+
+function isMobileDevice() {
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+}
+
+function scanQRCode() {
+  if (video.readyState === video.HAVE_ENOUGH_DATA && isResultHidden) {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    try {
+      frameCounter++;
+      if (frameCounter % 10 === 0) {
+        scannerLog(`Frame captured (w:${canvas.width} h:${canvas.height}) [frame ${frameCounter}]`, 'debug');
+      }
+    } catch (e) {
+      // ignore frame logging errors
+    }
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    if (typeof jsQR === 'undefined') {
+      // Try to dynamically load jsQR in background (non-blocking for animation loop)
+      ensureJsQRAvailable().then(() => {
+        scannerLog('jsQR dynamically loaded in scan loop', 'info');
+      }).catch((err) => {
+        scannerLog('Failed to dynamically load jsQR in scan loop: ' + (err && err.message ? err.message : String(err)), 'error');
+      });
+    }
+    const code = (typeof jsQR !== 'undefined') ? jsQR(imageData.data, canvas.width, canvas.height) : null;
+    if (code) {
+        scannerLog('QR detected: ' + code.data, 'info');
+      const type = checkDataType(code.data);
+      scan.classList.remove("height-30", "height-60");
+      if (type === 'URL') {
+        scan.classList.add("height-30");
+      } else {
+        scan.classList.add("height-60");
+      }
+      scanResult.classList.remove('d-none');
+      qrDataType.innerText = `Type: ${type}`;
+      const urlResultElement = document.getElementById("url-result");
+      urlResultElement.innerText = code.data;
+      if (type === 'URL') {
+        urlResultElement.classList.add('url-result');
+      } else {
+        urlResultElement.classList.remove('url-result');
+      }
+      isResultHidden = false;
+      if (videoStream) {
+        videoStream.getTracks().forEach(track => track.stop());
+      }
+      scan.style.background = "#1E1E1E";
+    }
+  }
+  if (isResultHidden) {
+    requestAnimationFrame(scanQRCode);
+  }
+}
+
+function checkDataType(qrData) {
+  if (validateEmail(qrData)) return 'EMAIL';
+  if (validateUrl(qrData)) return 'URL';
+  return 'TEXT';
+}
+
+function validateEmail(email) {
+  const regExpForEmail = /^(([^<>()[\]\\.,;:\s@\"]+(\.[^<>()[\]\\.,;:\s@\"]+)*)|(\".+\"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/;
+  return regExpForEmail.test(email);
+}
+
+function validateUrl(url) {
+  const regExpForURL = /(ftp|http|https):\/\/(\w+:{0,1}\w*@)?(\S+)(:[0-9]+)?(\/|\/([\w#!:.?+=&%@!\-\/]))?/;
+  return regExpForURL.test(url);
+}
+
+function stopScanner() {
+  if (videoStream) {
+    videoStream.getTracks().forEach(track => track.stop());
+    videoStream = null;
+  }
+  if (scanTimeout) {
+    clearTimeout(scanTimeout);
+    scanTimeout = null;
+  }
+  isResultHidden = true;
+  scanResult.classList.add("d-none");
+  accessMessage.classList.remove("d-none");
+  const cameraError = document.getElementById("cameraError");
+  cameraError.classList.add("d-none");
+  scan.classList.remove("height-30", "height-60");
+  scannerLog('Scanner stopped', 'info');
+  const debugDiv = document.getElementById('scanner-debug');
+  if (debugDiv) { debugDiv.classList.remove('show'); debugDiv.classList.add('d-none'); }
+}
+
+window.openScannerModal = function(targetFieldName) {
+  window.__scannerTargetField = targetFieldName;
+  window.__lastScanValue = '';
+  const modal = document.getElementById('scanner-modal');
+  modal.classList.add('active');
+  initScanner();
+};
+
+window.closeScannerModal = function() {
+  stopScanner();
+  const modal = document.getElementById('scanner-modal');
+  modal.classList.remove('active');
+  window.__scannerTargetField = null;
+};
+
+// Desktop capture helpers
+window.__desktopBuffer = '';
+window.__desktopTimer = null;
+window.__desktopListener = null;
+
+function startDesktopCapture() {
+  const input = document.getElementById('scanner-desktop-input');
+  const status = document.getElementById('scanner-desktop-status');
+  if (!input) return;
+  input.value = '';
+  input.focus();
+  if (status) status.textContent = 'Ready to capture input. Focused.';
+
+  // Key capture: accumulate characters until Enter or pause
+  const onKey = (e) => {
+    if (e.key === 'Enter') {
+      handleDesktopComplete(input.value.trim());
+      input.value = '';
+      e.preventDefault();
+      return;
+    }
+    // Allow normal typing/paste; we'll use input event for buffer handling
+  };
+
+  const onInput = (e) => {
+    const v = input.value.trim();
+    if (!v) return;
+    // Debounce short bursts typical of barcode scanner
+    if (window.__desktopTimer) clearTimeout(window.__desktopTimer);
+    window.__desktopTimer = setTimeout(() => {
+      handleDesktopComplete(v);
+      input.value = '';
+    }, 80);
+  };
+
+  const onPaste = (e) => {
+    setTimeout(() => {
+      const v = input.value.trim();
+      if (v) handleDesktopComplete(v);
+      input.value = '';
+    }, 30);
+  };
+
+  input.addEventListener('keydown', onKey);
+  input.addEventListener('input', onInput);
+  input.addEventListener('paste', onPaste);
+
+  window.__desktopListener = { onKey, onInput, onPaste, input };
+
+  // Wire upload input
+  const imgInput = document.getElementById('scanner-image-input');
+  if (imgInput) {
+    imgInput.addEventListener('change', handleImageUpload);
+  }
+
+  // Mini camera buttons
+  document.getElementById('btn-start-mini-camera')?.addEventListener('click', startMiniCamera);
+  document.getElementById('btn-stop-mini-camera')?.addEventListener('click', stopMiniCamera);
+  document.getElementById('btn-clear-desktop-input')?.addEventListener('click', () => { input.value = ''; input.focus(); });
+}
+
+function stopDesktopCapture() {
+  const info = document.getElementById('scanner-desktop-status');
+  if (info) info.textContent = 'Stopped.';
+  if (window.__desktopTimer) { clearTimeout(window.__desktopTimer); window.__desktopTimer = null; }
+  if (window.__desktopListener && window.__desktopListener.input) {
+    window.__desktopListener.input.removeEventListener('keydown', window.__desktopListener.onKey);
+    window.__desktopListener.input.removeEventListener('input', window.__desktopListener.onInput);
+    window.__desktopListener.input.removeEventListener('paste', window.__desktopListener.onPaste);
+  }
+  const imgInput = document.getElementById('scanner-image-input');
+  if (imgInput) imgInput.removeEventListener('change', handleImageUpload);
+  stopMiniCamera();
+}
+
+function handleDesktopComplete(value) {
+  if (!value) return;
+  window.__lastScanValue = value;
+  document.getElementById('scanner-desktop-status').textContent = `Detected: ${value}`;
+  const useBtn = document.getElementById('btn-use-scan');
+  if (useBtn) useBtn.disabled = false;
+}
+
+async function handleImageUpload(e) {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const img = document.getElementById('scanner-image-preview');
+  img.src = url; img.style.display = 'block';
+  // Try detect via BarcodeDetector if present
+  if ('BarcodeDetector' in window) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.getElementById('scanner-canvas');
+      canvas.width = bitmap.width; canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d'); ctx.drawImage(bitmap, 0, 0);
+      const detector = window.__barcodeDetector || new BarcodeDetector();
+      const results = await detector.detect(canvas);
+      if (results && results.length) {
+        handleDesktopComplete(results[0].rawValue || '');
+      } else {
+        document.getElementById('scanner-desktop-status').textContent = 'No code detected in image';
+      }
+    } catch (err) {
+      console.warn('Image detection failed', err);
+      document.getElementById('scanner-desktop-status').textContent = 'Image detection failed';
+    }
+  } else {
+    document.getElementById('scanner-desktop-status').textContent = 'BarcodeDetector not available for image detection';
+  }
+}
+
+let __miniStream = null;
+async function startMiniCamera() {
+  const vid = document.getElementById('scanner-mini-video');
+  const status = document.getElementById('scanner-desktop-status');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (status) status.textContent = 'Camera API not supported';
+    return;
+  }
+  try {
+    __miniStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    vid.srcObject = __miniStream; vid.style.display = 'block'; vid.play().catch(()=>{});
+    if (status) status.textContent = 'Mini camera started';
+    // Try using BarcodeDetector on this video periodically
+    if ('BarcodeDetector' in window) {
+      window.__barcodeDetector = window.__barcodeDetector || new BarcodeDetector();
+      // run small loop to detect
+      const loop = async () => {
+        if (!__miniStream) return;
+        try {
+          const results = await window.__barcodeDetector.detect(vid);
+          if (results && results.length) handleDesktopComplete(results[0].rawValue || '');
+        } catch (e) {}
+        setTimeout(loop, 300);
+      };
+      loop();
+    }
+  } catch (err) {
+    console.error('startMiniCamera', err);
+    if (status) status.textContent = 'Failed to start mini camera: ' + (err.message || err);
+  }
+}
+
+function stopMiniCamera() {
+  // Stop the mini camera stream (if active) and clear UI
+  try {
+    if (window.__miniStream) {
+      window.__miniStream.getTracks().forEach(t => t.stop());
+      window.__miniStream = null;
+    }
+  } catch (e) {
+    scannerLog('Error stopping mini camera: ' + (e?.message || e), 'warn');
+  }
+  const vid = document.getElementById('scanner-mini-video');
+  if (vid) {
+    try { vid.pause(); vid.srcObject = null; vid.style.display = 'none'; } catch (e) {}
+  }
+  const status = document.getElementById('scanner-desktop-status');
+  if (status) status.textContent = 'Stopped.';
+}
+
+// Shared handler for detected QR codes (jsQR-based)
+function handleDetectedCode(code) {
+  try {
+    // cache last scanned value globally for other helpers
+    window.__lastScanValue = code && code.data ? code.data : '';
+    const data = code && code.data ? code.data : '';
+    const type = checkDataType(data);
+    scan.classList.remove('height-30', 'height-60');
+    if (type === 'URL') scan.classList.add('height-30'); else scan.classList.add('height-60');
+    scanResult.classList.remove('d-none');
+    qrDataType.innerText = `Type: ${type}`;
+    const urlResultElement = document.getElementById('url-result');
+    if (type === 'URL') {
+      urlResultElement.classList.add('url-result');
+      urlResultElement.href = data;
+      urlResultElement.innerText = data;
+      urlResultElement.target = '_blank';
+      urlResultElement.rel = 'noreferrer noopener';
+    } else {
+      urlResultElement.classList.remove('url-result');
+      urlResultElement.removeAttribute('href');
+      urlResultElement.innerText = data;
+    }
+    isResultHidden = false;
+    // stop camera stream after a short delay so UI updates are visible
+    setTimeout(() => {
+      try {
+        if (videoStream) {
+          videoStream.getTracks().forEach(track => track.stop());
+          scannerLog('Camera tracks stopped after detection', 'debug');
+          videoStream = null;
+        }
+      } catch (e) {
+        scannerLog('Error stopping camera after detection: ' + (e?.message || e), 'warn');
+      }
+      scan.style.background = '#1E1E1E';
+    }, 250);
+
+    // Show a non-blocking notification bar with scanned text (and copy button)
+    try {
+      const scanContainer = document.getElementById('scan') || document.body;
+      let notif = document.getElementById('scan-notification');
+      if (!notif) {
+        notif = document.createElement('div');
+        notif.id = 'scan-notification';
+        notif.style.position = 'absolute';
+        notif.style.top = '12px';
+        notif.style.left = '50%';
+        notif.style.transform = 'translateX(-50%)';
+        notif.style.zIndex = '1250';
+        notif.style.background = '#222';
+        notif.style.color = '#fff';
+        notif.style.padding = '10px 14px';
+        notif.style.borderRadius = '8px';
+        notif.style.boxShadow = '0 6px 18px rgba(0,0,0,0.3)';
+        notif.style.maxWidth = 'min(90%, 720px)';
+        notif.style.overflow = 'hidden';
+        notif.style.display = 'flex';
+        notif.style.gap = '8px';
+        notif.style.alignItems = 'center';
+        const textSpan = document.createElement('span');
+        textSpan.id = 'scan-notification-text';
+        textSpan.style.flex = '1 1 auto';
+        const copyBtn = document.createElement('button');
+        copyBtn.textContent = 'Copy';
+        copyBtn.style.background = '#fff';
+        copyBtn.style.color = '#000';
+        copyBtn.style.border = 'none';
+        copyBtn.style.padding = '6px 10px';
+        copyBtn.style.borderRadius = '6px';
+        copyBtn.style.cursor = 'pointer';
+        copyBtn.addEventListener('click', () => {
+          try { navigator.clipboard.writeText(data); scannerLog('Copied scanned data to clipboard', 'info'); }
+          catch(e){ scannerLog('Clipboard copy failed: '+(e?.message||e), 'warn'); }
+        });
+        notif.appendChild(textSpan);
+        notif.appendChild(copyBtn);
+        (scanContainer || document.body).appendChild(notif);
+      }
+      const textSpan = document.getElementById('scan-notification-text');
+      if (textSpan) textSpan.textContent = `${type}: ${data}`;
+      notif.style.opacity = '1';
+      notif.style.transition = 'opacity 0.35s ease';
+      // auto-hide after 6s
+      setTimeout(() => {
+        try { notif.style.opacity = '0'; setTimeout(() => { notif.remove(); }, 400); }
+        catch(e){}
+      }, 6000);
+    } catch (e) {
+      scannerLog('Failed to show scan notification: ' + (e?.message || e), 'warn');
+    }
+
+    // Auto-fill target form field when scanner was opened for a specific field
+    try {
+      // prefer the window-scoped target field; ensure it's not null/undefined
+      const targetFieldName = (typeof window.__scannerTargetField !== 'undefined' && window.__scannerTargetField !== null) ? window.__scannerTargetField : null;
+      if (targetFieldName) {
+        const input = document.getElementById(`field-${targetFieldName}`);
+        if (input) {
+          // set value depending on input type
+          if (input.type === 'checkbox') {
+            input.checked = !!data;
+          } else {
+            input.value = data;
+          }
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.focus();
+          showScanNotification(`Applied scanned value to ${targetFieldName}`, true, false);
+          scannerLog(`Applied scanned value to field-${targetFieldName}`, 'info');
+          // close scanner modal after a short delay so user sees UI
+          setTimeout(() => { try { window.closeScannerModal(); } catch (e) {} }, 250);
+        } else {
+          scannerLog(`No input found with id field-${targetFieldName} to apply scanned value`, 'warn');
+        }
+      }
+    } catch (e) {
+      scannerLog('Auto-fill after detection failed: ' + (e?.message || e), 'warn');
+    }
+  } catch (e) {
+    scannerLog('handleDetectedCode error: ' + (e?.message || e), 'error');
+  }
+}
+
+window.__scanLoop = async function() {
+  if (!window.__scannerRunning) return;
+  const video = document.getElementById('scanner-video');
+  const status = document.getElementById('scanner-status');
+  const useBtn = document.getElementById('btn-use-scan');
+  if (!video) return;
+
+  try {
+    if (window.__barcodeDetector) {
+      try {
+        scannerLog('Attempting detection with BarcodeDetector...');
+        const results = await window.__barcodeDetector.detect(video);
+        scannerLog(`Detection results: ${results ? results.length : 0} codes found`);
+        if (results && results.length > 0) {
+          const newValue = results[0].rawValue || '';
+          scannerLog(`Detected code: "${newValue}"`);
+          if (newValue && newValue !== window.__lastScanValue) {
+            window.__lastScanValue = newValue;
+            scannerLog(`New code detected: "${newValue}"`);
+            if (status) status.textContent = `Detected: ${window.__lastScanValue}`;
+            if (useBtn) useBtn.disabled = false;
+            
+            // Show visual feedback
+            const canvas = document.getElementById('scanner-canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.font = "24px Arial";
+            ctx.fillStyle = "yellow";
+            ctx.strokeStyle = "black";
+            ctx.lineWidth = 2;
+            ctx.strokeText(newValue, 10, 30);
+            ctx.fillText(newValue, 10, 30);
+            
+            // Auto-use the scanned value for mobile
+            const isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.matchMedia('(max-width:800px)').matches;
+            if (isMobile) {
+              scannerLog('Auto-using scanned value on mobile');
+              playScanBeep();
+              window.useScannedValue();
+              return; // Stop scanning after successful scan
+            }
+          }
+        } else {
+          // Clear overlay if no detection
+          const canvas = document.getElementById('scanner-canvas');
+          if (canvas) {
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+          }
+        }
+      } catch (err) {
+        scannerLog(`Detection error: ${err.message}`, 'warn');
+        // ignore detection errors
+      }
+    } else {
+      scannerLog('No barcode detector available', 'warn');
+    }
+  } catch (err) {
+    scannerLog(`scanLoop error: ${err.message}`, 'error');
+  } finally {
+    window.__scannerAnimation = requestAnimationFrame(window.__scanLoop);
+  }
+};
+
+window.scanOnce = async function() {
+  const video = document.getElementById('scanner-video');
+  const status = document.getElementById('scanner-status');
+  const useBtn = document.getElementById('btn-use-scan');
+  if (!video) return;
+
+  if (window.__barcodeDetector) {
+    try {
+      const results = await window.__barcodeDetector.detect(video);
+      if (results && results.length > 0) {
+        window.__lastScanValue = results[0].rawValue || '';
+        if (status) status.textContent = `Detected: ${window.__lastScanValue}`;
+        if (useBtn) useBtn.disabled = false;
+      } else {
+        if (status) status.textContent = 'No code detected in frame';
+      }
+    } catch (err) {
+      console.error('scanOnce detect error', err);
+      if (status) status.textContent = 'Error during detection';
+    }
+  } else {
+    if (status) status.textContent = 'BarcodeDetector not available';
+  }
+};
+
+window.useScannedValue = function() {
+  if (!window.__scannerTargetField) {
+    alert('Error: No target field selected for scanning.');
+    return;
+  }
+  if (!window.__lastScanValue) {
+    alert('Error: No barcode detected yet. Please scan a code first.');
+    return;
+  }
+  const input = document.getElementById(`field-${window.__scannerTargetField}`);
+  if (input) {
+    input.value = window.__lastScanValue;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+    alert(`Success: Scanned value "${window.__lastScanValue}" applied to ${window.__scannerTargetField} field.`);
+  } else {
+    alert(`Error: Could not find input field for ${window.__scannerTargetField}.`);
+  }
+  window.closeScannerModal();
+};
+
+// Play a beep sound for successful scan
+function playScanBeep() {
+  try {
+    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const oscillator = audioContext.createOscillator();
+    const gainNode = audioContext.createGain();
+    
+    oscillator.connect(gainNode);
+    gainNode.connect(audioContext.destination);
+    
+    oscillator.frequency.setValueAtTime(800, audioContext.currentTime); // 800 Hz beep
+    oscillator.frequency.setValueAtTime(1000, audioContext.currentTime + 0.1); // rise to 1000 Hz
+    
+    gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.3);
+    
+    oscillator.start(audioContext.currentTime);
+    oscillator.stop(audioContext.currentTime + 0.3);
+  } catch (e) {
+    // Fallback: try to play a system beep or ignore
+    console.warn('Beep not supported');
+  }
+}
+
+// --- Scanner implementation (camera + BarcodeDetector) ---
+let __scannerStream = null;
+let __barcodeDetector = null;
+let __scannerRunning = false;
+let __scannerAnimation = null;
+let __lastScanValue = '';
+let __scannerTargetField = null;
+
+function openScannerModal(targetFieldName) {
+  // Delegate to window-scoped implementation (handles mobile vs desktop)
+  if (window.openScannerModal) return window.openScannerModal(targetFieldName);
+}
+
+function closeScannerModal() {
+  if (window.closeScannerModal) return window.closeScannerModal();
+}
+
+async function startScanner() {
+  const status = document.getElementById('scanner-status');
+  const video = document.getElementById('scanner-video');
+  if (!video) return;
+
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (status) status.textContent = 'Camera API not supported';
+      return;
+    }
+
+    __scannerStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    video.srcObject = __scannerStream;
+    video.play().catch(()=>{});
+
+    // Initialize BarcodeDetector if available
+    if ('BarcodeDetector' in window) {
+      try {
+        const supported = await window.BarcodeDetector.getSupportedFormats();
+        // prefer common 2D formats
+        const formats = ['qr_code', 'data_matrix', 'ean_13', 'code_128'].filter(f => supported.includes(f));
+        __barcodeDetector = new BarcodeDetector({ formats: formats.length ? formats : supported });
+      } catch (err) {
+        console.warn('BarcodeDetector init failed, will attempt default:', err);
+        __barcodeDetector = new BarcodeDetector();
+      }
+    } else {
+      __barcodeDetector = null;
+      console.warn('BarcodeDetector not supported in this environment');
+    }
+
+    __scannerRunning = true;
+    if (status) status.textContent = 'Camera started — looking for codes...';
+    scanLoop();
+  } catch (err) {
+    console.error('startScanner error', err);
+    if (status) status.textContent = 'Failed to start camera: ' + (err.message || err);
+  }
+}
+
+// (Removed duplicate stopScanner implementation that referenced Quagga/ZXing.)
+
+async function scanLoop() {
+  if (!__scannerRunning) return;
+  const video = document.getElementById('scanner-video');
+  const status = document.getElementById('scanner-status');
+  const useBtn = document.getElementById('btn-use-scan');
+
+  if (!video) return;
+
+  try {
+    if (__barcodeDetector) {
+      try {
+        const results = await __barcodeDetector.detect(video);
+        if (results && results.length > 0) {
+          __lastScanValue = results[0].rawValue || '';
+          if (status) status.textContent = `Detected: ${__lastScanValue}`;
+          if (useBtn) useBtn.disabled = false;
+          // do not auto-close; allow user to press "Use Scanned Value"
+        }
+      } catch (err) {
+        // detection may throw occasionally — ignore and continue
+        // fallback to no-op
+      }
+    }
+  } catch (err) {
+    console.error('scanLoop error', err);
+  } finally {
+    __scannerAnimation = requestAnimationFrame(scanLoop);
+  }
+}
+
+async function scanOnce() {
+  // single-pass detection
+  const video = document.getElementById('scanner-video');
+  const status = document.getElementById('scanner-status');
+  const useBtn = document.getElementById('btn-use-scan');
+  if (!video) return;
+
+  if (__barcodeDetector) {
+    try {
+      const results = await __barcodeDetector.detect(video);
+      if (results && results.length > 0) {
+        __lastScanValue = results[0].rawValue || '';
+        if (status) status.textContent = `Detected: ${__lastScanValue}`;
+        if (useBtn) useBtn.disabled = false;
+      } else {
+        if (status) status.textContent = 'No code detected in frame';
+      }
+    } catch (err) {
+      console.error('scanOnce detect error', err);
+      if (status) status.textContent = 'Error during detection';
+    }
+  } else {
+    if (status) status.textContent = 'BarcodeDetector not available';
+  }
+}
+
+function useScannedValue() {
+  if (!__scannerTargetField) return;
+  if (!__lastScanValue) return;
+  const input = document.getElementById(`field-${__scannerTargetField}`);
+  if (input) {
+    input.value = __lastScanValue;
+    // trigger input event so any listeners update
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  }
+  closeScannerModal();
+}
+
+// Wire scanner modal buttons now that DOM exists
+document.addEventListener('DOMContentLoaded', () => {
+  const start = document.getElementById('btn-start-scanner');
+  const stop = document.getElementById('btn-stop-scanner');
+  const scan = document.getElementById('btn-scan-once');
+  const useBtn = document.getElementById('btn-use-scan');
+  const closeBtn = document.getElementById('btn-close-scanner');
+  const xClose = document.getElementById('scanner-close');
+
+  if (start) start.addEventListener('click', startScanner);
+  if (stop) stop.addEventListener('click', stopScanner);
+  if (scan) scan.addEventListener('click', scanOnce);
+  if (useBtn) useBtn.addEventListener('click', useScannedValue);
+  if (closeBtn) closeBtn.addEventListener('click', closeScannerModal);
+  if (xClose) xClose.addEventListener('click', closeScannerModal);
+});
 }
 
 // Event Listeners
@@ -131,9 +1259,66 @@ function initDevSettings() {
       });
     }
     applyDevSettings(enabled);
+    // If developer settings are enabled, attach input diagnostics to help
+    // reproduce intermittent input/focus issues (only logs to DevTools).
+    if (enabled) {
+      try {
+        enableInputDiagnostics();
+      } catch (e) {
+        console.warn('Failed to enable input diagnostics', e);
+      }
+    }
   } catch (err) {
     console.warn('Dev settings init failed:', err);
   }
+}
+
+// Developer-only diagnostics: log input focus, blur and pointer events.
+// Enabled when Developer Settings are toggled on to help reproduce focus/time-input bugs.
+function enableInputDiagnostics() {
+  if (window.__inputDiagnosticsEnabled) return;
+  window.__inputDiagnosticsEnabled = true;
+
+  console.info('[Diagnostics] Input diagnostics enabled');
+
+  document.addEventListener('focusin', (e) => {
+    const t = e.target;
+    if (!t) return;
+    if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) {
+      console.info('[Diagnostics] focusin', { tag: t.tagName, type: t.type, id: t.id, name: t.name, value: t.value });
+    }
+  }, true);
+
+  document.addEventListener('focusout', (e) => {
+    const t = e.target;
+    if (!t) return;
+    if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) {
+      console.info('[Diagnostics] focusout', { tag: t.tagName, type: t.type, id: t.id, name: t.name, value: t.value });
+    }
+  }, true);
+
+  document.addEventListener('pointerdown', (e) => {
+    const t = e.target;
+    console.info('[Diagnostics] pointerdown', { tag: t && t.tagName, id: t && t.id, classes: t && t.className });
+  }, true);
+
+  // Log modal open/close events (class changes)
+  const observer = new MutationObserver(muts => {
+    muts.forEach(mut => {
+      if (mut.type === 'attributes' && mut.attributeName === 'class') {
+        const el = mut.target;
+        if (el && el.classList) {
+          if (el.classList.contains('modal') && el.classList.contains('active')) {
+            console.info('[Diagnostics] modal opened', { id: el.id });
+          } else if (el.classList.contains('modal') && !el.classList.contains('active')) {
+            console.info('[Diagnostics] modal closed', { id: el.id });
+          }
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll('.modal').forEach(m => observer.observe(m, { attributes: true }));
 }
 
 function applyDevSettings(enabled) {
@@ -148,6 +1333,10 @@ function applyDevSettings(enabled) {
   // Show/hide New Module button (header) — only available when developer settings enabled
   const newModuleBtn = document.getElementById('btn-new-module');
   if (newModuleBtn) newModuleBtn.style.display = enabled ? 'inline-block' : 'none';
+
+  // Show/hide Delete Module button (same as Add Field behavior)
+  const deleteBtn = document.getElementById('btn-delete-module');
+  if (deleteBtn) deleteBtn.style.display = enabled ? 'inline-block' : 'none';
 
   // Also adjust module item actions if present (desktop sidebar)
   document.querySelectorAll('.module-item .module-item-mode').forEach(el => {
@@ -239,6 +1428,8 @@ async function loadModuleData() {
     try {
       const devEnabled = localStorage.getItem('devSettingsEnabled') === 'true';
       if (addFieldBtn) addFieldBtn.style.display = (devEnabled && currentModule.mode === 'offline') ? 'inline-block' : 'none';
+      const deleteBtn = document.getElementById('btn-delete-module');
+      if (deleteBtn) deleteBtn.style.display = devEnabled ? 'inline-block' : 'none';
     } catch (err) {
       if (addFieldBtn) addFieldBtn.style.display = currentModule.mode === 'offline' ? 'inline-block' : 'none';
     }
@@ -661,6 +1852,8 @@ async function deleteCurrentModule() {
       currentModule = null;
       await loadModules();
       showSuccess('Module deleted successfully');
+      // Reload the page so UI/state is cleared and modules list refreshes
+      setTimeout(() => location.reload(), 300);
     } catch (error) {
       console.error('Error deleting module:', error);
       showError('Failed to delete module');
@@ -740,6 +1933,20 @@ function openRecordModal(record = null) {
           </div>
         `;
       default:
+        // If field name looks like a barcode/qr/scan field, include a Scan button
+        const isScanField = /(?:scan|qr|barcode|code)/i.test(field.name || '');
+        if (isScanField) {
+          return `
+            <div class="form-group">
+              <label for="field-${field.name}">${field.label || field.name}</label>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input type="text" id="field-${field.name}" name="${field.name}" value="${value}" style="flex:1">
+                <button type="button" class="btn btn-sm btn-secondary scan-btn" data-field="${field.name}">Scan</button>
+              </div>
+            </div>
+          `;
+        }
+
         return `
           <div class="form-group">
             <label for="field-${field.name}">${field.label || field.name}</label>
@@ -748,6 +1955,14 @@ function openRecordModal(record = null) {
         `;
     }
   }).join('');
+
+  // Attach listeners to dynamically created scan buttons
+  document.querySelectorAll('.scan-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      const field = e.currentTarget.dataset.field;
+      openScannerModal(field);
+    });
+  });
 
   modal.classList.add('active');
 }
@@ -862,6 +2077,8 @@ async function saveCustomField() {
       closeAddFieldModal();
       await loadModuleData();
       showSuccess('Field added successfully');
+      // Reload the page so UI and module lists reflect the new field/schema
+      setTimeout(() => location.reload(), 300);
     } else {
       showError(result.error);
     }
@@ -1159,6 +2376,15 @@ async function startWebServer() {
     // If user has selected a preferred IP in the modal, pass it to the backend
     const ipSelect = document.getElementById('server-ip-select');
     const selectedIp = ipSelect && ipSelect.value ? ipSelect.value : null;
+    // If TLS fields populated in modal, apply before starting
+    try {
+      if (selectedKeyPath && selectedCertPath) {
+        await API.setWebServerTLS({ keyPath: selectedKeyPath, certPath: selectedCertPath });
+      }
+    } catch (e) {
+      console.warn('Failed to apply TLS files before start:', e);
+    }
+
     const result = await API.startWebServer(selectedIp);
     
     if (result.success) {
@@ -1290,6 +2516,189 @@ async function showServerModal(serverInfo = null) {
   
   if (serverInfo.qrCode) {
     document.getElementById('qr-code-image').src = serverInfo.qrCode;
+  }
+
+  // TLS status update
+  try {
+    // Ask backend for status via getServerStatus
+    const status = await API.getServerStatus();
+    if (status && status.isRunning && status.url && status.url.startsWith('https')) {
+      updateTLSStatus(true);
+    } else {
+      updateTLSStatus(false, 'TLS: unknown');
+    }
+  } catch (e) {
+    // ignore
+  }
+
+  // Wire TLS UI buttons
+  try {
+    const keyBrowse = document.getElementById('btn-browse-key');
+    const certBrowse = document.getElementById('btn-browse-cert');
+    const keyDisplay = document.getElementById('tls-key-display');
+    const certDisplay = document.getElementById('tls-cert-display');
+    const applyBtn = document.getElementById('btn-apply-tls');
+    const regenBtn = document.getElementById('btn-regenerate-tls');
+    const tlsStatusEl = document.getElementById('tls-status');
+
+    let selectedKeyPath = null;
+    let selectedCertPath = null;
+
+    keyBrowse.addEventListener('click', async () => {
+      try {
+        const result = await API.showOpenDialog({
+          title: 'Select TLS Private Key File',
+          filters: [{ name: 'PEM Files', extensions: ['pem', 'key'] }],
+          properties: ['openFile']
+        });
+        if (!result.canceled && result.filePaths && result.filePaths[0]) {
+          selectedKeyPath = result.filePaths[0];
+          keyDisplay.textContent = selectedKeyPath;
+        }
+      } catch (e) {
+        console.error('Error selecting key file:', e);
+      }
+    });
+
+    certBrowse.addEventListener('click', async () => {
+      try {
+        const result = await API.showOpenDialog({
+          title: 'Select TLS Certificate File',
+          filters: [{ name: 'PEM Files', extensions: ['pem', 'crt', 'cert'] }],
+          properties: ['openFile']
+        });
+        if (!result.canceled && result.filePaths && result.filePaths[0]) {
+          selectedCertPath = result.filePaths[0];
+          certDisplay.textContent = selectedCertPath;
+        }
+      } catch (e) {
+        console.error('Error selecting cert file:', e);
+      }
+    });
+
+    applyBtn.addEventListener('click', async () => {
+      try {
+        if (!selectedKeyPath || !selectedCertPath) {
+          showError('Select both key and cert files before applying');
+          return;
+        }
+        const res = await API.setWebServerTLS({ keyPath: selectedKeyPath, certPath: selectedCertPath });
+        if (res && res.success) {
+          updateTLSStatus(true);
+          showSuccess('TLS files applied');
+
+          // If server is running, restart it to apply TLS changes
+          if (serverRunning) {
+            try {
+              await API.stopWebServer();
+              const startResult = await API.startWebServer();
+              if (startResult.success) {
+                // Update modal UI with new URL and QR
+                document.getElementById('server-url').value = startResult.url;
+                document.getElementById('server-ip').textContent = startResult.ipAddress;
+                document.getElementById('server-port').textContent = startResult.port;
+                if (startResult.qrCode) {
+                  document.getElementById('qr-code-image').src = startResult.qrCode;
+                }
+                showSuccess('Server restarted with TLS');
+              } else {
+                showError('Failed to restart server with TLS: ' + startResult.error);
+                serverRunning = false;
+                updateServerButton(false);
+              }
+            } catch (e) {
+              console.error('Error restarting server:', e);
+              showError('Failed to restart server with TLS');
+              serverRunning = false;
+              updateServerButton(false);
+            }
+          }
+        } else {
+          showError(res.error || 'Failed to apply TLS files');
+        }
+      } catch (e) {
+        console.error('Error applying TLS files:', e);
+        showError('Failed to apply TLS files');
+      }
+    });
+
+    regenBtn.addEventListener('click', async () => {
+      try {
+        regenBtn.disabled = true;
+        regenBtn.textContent = '⏳ Generating...';
+        const res = await API.regenerateWebServerTLS();
+        if (res && res.success) {
+          keyDisplay.textContent = res.keyPath;
+          certDisplay.textContent = res.certPath;
+          selectedKeyPath = res.keyPath;
+          selectedCertPath = res.certPath;
+          updateTLSStatus(true);
+          showSuccess('Self-signed certs generated');
+
+          // If server is running, restart it to apply new TLS certs
+          if (serverRunning) {
+            try {
+              await API.stopWebServer();
+              const startResult = await API.startWebServer();
+              if (startResult.success) {
+                // Update modal UI with new URL and QR
+                document.getElementById('server-url').value = startResult.url;
+                document.getElementById('server-ip').textContent = startResult.ipAddress;
+                document.getElementById('server-port').textContent = startResult.port;
+                if (startResult.qrCode) {
+                  document.getElementById('qr-code-image').src = startResult.qrCode;
+                }
+                showSuccess('Server restarted with new TLS certs');
+              } else {
+                showError('Failed to restart server with new TLS: ' + startResult.error);
+                serverRunning = false;
+                updateServerButton(false);
+              }
+            } catch (e) {
+              console.error('Error restarting server:', e);
+              showError('Failed to restart server with new TLS');
+              serverRunning = false;
+              updateServerButton(false);
+            }
+          }
+        } else {
+          showError(res.error || 'Failed to generate certs');
+        }
+      } catch (e) {
+        console.error('Error regenerating TLS:', e);
+        showError('Failed to regenerate TLS');
+      } finally {
+        regenBtn.disabled = false;
+        regenBtn.textContent = 'Regenerate Self-Signed';
+      }
+    });
+
+    const downloadCABtn = document.getElementById('btn-download-ca');
+    downloadCABtn.addEventListener('click', async () => {
+      try {
+        const result = await API.getCACert();
+        if (result && result.success && result.cert) {
+          // Create a blob and download
+          const blob = new Blob([result.cert], { type: 'application/x-pem-file' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'billion-desktop-ca.pem';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          showSuccess('CA certificate downloaded. Import it into your browser/OS trust store.');
+        } else {
+          showError(result.error || 'Failed to get CA certificate');
+        }
+      } catch (e) {
+        console.error('Error downloading CA cert:', e);
+        showError('Failed to download CA certificate');
+      }
+    });
+  } catch (e) {
+    // ignore UI wiring failures
   }
 
   modal.classList.add('active');

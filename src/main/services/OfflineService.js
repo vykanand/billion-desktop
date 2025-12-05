@@ -5,84 +5,66 @@ const XLSX = require('xlsx');
 const { v4: uuidv4 } = require('uuid');
 
 class OfflineService {
-  constructor(dataDir) {
-    this.dataDir = dataDir;
+  constructor(dbClient) {
+    this.dbClient = dbClient;
+    this._init();
+  }
+
+  _init() {
+    this.dbClient.exec(`CREATE TABLE IF NOT EXISTS records (
+      moduleId TEXT,
+      id TEXT PRIMARY KEY,
+      json TEXT NOT NULL,
+      createdAt TEXT,
+      updatedAt TEXT
+    );`);
   }
 
   async fetchData(module) {
-    try {
-      // Try Excel first, fallback to JSON
-      if (fsSync.existsSync(module.config.excelFile)) {
-        return await this.readFromExcel(module);
-      } else {
-        return await this.readFromJson(module);
-      }
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message
-      };
-    }
-  }
-
-  async readFromJson(module) {
-    // Ensure JSON file exists
-    const dir = path.dirname(module.config.jsonFile);
-    if (!fsSync.existsSync(dir)) {
-      fsSync.mkdirSync(dir, { recursive: true });
-    }
-
-    if (!fsSync.existsSync(module.config.jsonFile)) {
-      await fs.writeFile(module.config.jsonFile, JSON.stringify({ records: [] }, null, 2));
-      return { success: true, data: [] };
-    }
-
-    const data = await fs.readFile(module.config.jsonFile, 'utf-8');
-    const json = JSON.parse(data || '{}');
-
-    return {
-      success: true,
-      data: json.records || []
-    };
+    // Legacy compat: return first page
+    return this.fetchRecords(module, 0, 100);
   }
 
   // Paginated read: return slice and total count
   async fetchRecords(module, offset = 0, limit = 100) {
-    const res = await this.readFromJson(module);
-    if (!res || !res.success) {
-      return res;
+    try {
+      const totalRow = this.dbClient.get('SELECT COUNT(*) as cnt FROM records WHERE moduleId = ?', [module.id]);
+      const total = totalRow ? totalRow.cnt : 0;
+      const rows = this.dbClient.all('SELECT json FROM records WHERE moduleId = ? ORDER BY rowid LIMIT ? OFFSET ?', [module.id, limit, offset]);
+      const data = rows.map(r => JSON.parse(r.json));
+      return { success: true, data, total };
+    } catch (err) {
+      return { success: false, error: err.message };
     }
-    const all = res.data || [];
-    const total = all.length;
-    const page = all.slice(offset, offset + limit);
-    return { success: true, data: page, total };
   }
 
   async readFromExcel(module) {
+    // Import Excel into sqlite for the module
+    if (!fsSync.existsSync(module.config.excelFile)) return { success: false, error: 'Excel file not found' };
     const workbook = XLSX.readFile(module.config.excelFile);
     const sheetName = workbook.SheetNames[0];
     const worksheet = workbook.Sheets[sheetName];
     const data = XLSX.utils.sheet_to_json(worksheet);
 
-    // Also sync to JSON
-    await this.writeToJson(module, data);
+    // Bulk insert inside a transaction
+    try {
+      this.dbClient.transaction(() => {
+        for (const it of data) {
+          const id = it.id || uuidv4();
+          const now = new Date().toISOString();
+          this.dbClient.run('INSERT OR REPLACE INTO records (moduleId,id,json,createdAt,updatedAt) VALUES (?, ?, ?, ?, ?)', [module.id, id, JSON.stringify(it), it.createdAt || now, it.updatedAt || now]);
+        }
+      });
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
 
-    return {
-      success: true,
-      data
-    };
+    return { success: true, data };
   }
 
   async writeToJson(module, records) {
-    const dir = path.dirname(module.config.jsonFile);
-    if (!fsSync.existsSync(dir)) {
-      fsSync.mkdirSync(dir, { recursive: true });
-    }
-
-    await fs.writeFile(
-      module.config.jsonFile,
-      JSON.stringify({ records }, null, 2)
-    );
+    // No-op for primary storage; keep for compatibility
+    return { success: true };
   }
 
   async writeToExcel(module, records) {
@@ -94,123 +76,58 @@ class OfflineService {
 
   async createRecord(module, data) {
     try {
-      const result = await this.readFromJson(module);
-      const records = result.data;
-
-      const newRecord = {
-        id: uuidv4(),
-        ...data,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-
-      records.push(newRecord);
-
-      await this.writeToJson(module, records);
-      await this.writeToExcel(module, records);
-
-      return {
-        success: true,
-        data: newRecord
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message
-      };
+      const newRecord = { id: uuidv4(), ...data, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      this.dbClient.run('INSERT INTO records (moduleId,id,json,createdAt,updatedAt) VALUES (?, ?, ?, ?, ?)', [module.id, newRecord.id, JSON.stringify(newRecord), newRecord.createdAt, newRecord.updatedAt]);
+      return { success: true, data: newRecord };
+    } catch (err) {
+      return { success: false, error: err.message };
     }
   }
 
   async updateRecord(module, recordId, data) {
     try {
-      const result = await this.readFromJson(module);
-      const records = result.data;
-
-      const index = records.findIndex(r => r.id === recordId);
-      if (index === -1) {
-        throw new Error('Record not found');
-      }
-
-      records[index] = {
-        ...records[index],
-        ...data,
-        id: recordId, // Preserve ID
-        updatedAt: new Date().toISOString()
-      };
-
-      await this.writeToJson(module, records);
-      await this.writeToExcel(module, records);
-
-      return {
-        success: true,
-        data: records[index]
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message
-      };
+      const row = this.dbClient.get('SELECT json FROM records WHERE id = ? AND moduleId = ?', [recordId, module.id]);
+      if (!row) return { success: false, error: 'Record not found' };
+      const existing = JSON.parse(row.json);
+      const updated = { ...existing, ...data, id: recordId, updatedAt: new Date().toISOString() };
+      this.dbClient.run('UPDATE records SET json = ?, updatedAt = ? WHERE id = ? AND moduleId = ?', [JSON.stringify(updated), updated.updatedAt, recordId, module.id]);
+      return { success: true, data: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
     }
   }
 
   async deleteRecord(module, recordId) {
     try {
-      const result = await this.readFromJson(module);
-      const records = result.data;
-
-      const filteredRecords = records.filter(r => r.id !== recordId);
-
-      await this.writeToJson(module, filteredRecords);
-      await this.writeToExcel(module, filteredRecords);
-
-      return {
-        success: true
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message
-      };
+      this.dbClient.run('DELETE FROM records WHERE id = ? AND moduleId = ?', [recordId, module.id]);
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
     }
   }
 
   async addField(module, fieldName, fieldType = 'string') {
     try {
-      const result = await this.readFromJson(module);
-      const records = result.data;
+      if (!module.config.fields) module.config.fields = [];
+      if (!module.config.fields.find(f => f.name === fieldName)) module.config.fields.push({ name: fieldName, type: fieldType, label: this.formatLabel(fieldName) });
 
-      // Add field to all records with default value
       const defaultValue = this.getDefaultValue(fieldType);
-      const updatedRecords = records.map(record => ({
-        ...record,
-        [fieldName]: record[fieldName] !== undefined ? record[fieldName] : defaultValue
-      }));
-
-      // Update module config
-      if (!module.config.fields) {
-        module.config.fields = [];
-      }
-      
-      if (!module.config.fields.find(f => f.name === fieldName)) {
-        module.config.fields.push({
-          name: fieldName,
-          type: fieldType,
-          label: this.formatLabel(fieldName)
+      const rows = this.dbClient.all('SELECT id,json FROM records WHERE moduleId = ?', [module.id]);
+      try {
+        this.dbClient.transaction(() => {
+          for (const r of rows) {
+            const obj = JSON.parse(r.json);
+            if (obj[fieldName] === undefined) obj[fieldName] = defaultValue;
+            obj.updatedAt = new Date().toISOString();
+            this.dbClient.run('UPDATE records SET json = ?, updatedAt = ? WHERE id = ? AND moduleId = ?', [JSON.stringify(obj), obj.updatedAt, r.id, module.id]);
+          }
         });
+      } catch (e) {
+        throw e;
       }
-
-      await this.writeToJson(module, updatedRecords);
-      await this.writeToExcel(module, updatedRecords);
-
-      return {
-        success: true,
-        field: { name: fieldName, type: fieldType }
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message
-      };
+      return { success: true, field: { name: fieldName, type: fieldType } };
+    } catch (err) {
+      return { success: false, error: err.message };
     }
   }
 

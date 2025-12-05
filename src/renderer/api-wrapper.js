@@ -228,10 +228,31 @@ const API = (() => {
       return { success: false, error: 'Regenerate server info only available in desktop app' };
     },
 
+    // TLS management
+    setWebServerTLS: async (tlsOptions) => {
+      if (isElectron) return await window.electronAPI.setWebServerTLS(tlsOptions);
+      return { success: false, error: 'TLS management only available in desktop app' };
+    },
+
+    regenerateWebServerTLS: async () => {
+      if (isElectron) return await window.electronAPI.regenerateWebServerTLS();
+      return { success: false, error: 'TLS regeneration only available in desktop app' };
+    },
+
+    getCACert: async () => {
+      if (isElectron) return await window.electronAPI.getCACert();
+      return { success: false, error: 'CA cert download only available in desktop app' };
+    },
+
     // Utility
     getDataDir: async () => {
       if (isElectron) return await window.electronAPI.getDataDir();
       return '/data';
+    },
+
+    showOpenDialog: async (options) => {
+      if (isElectron) return await window.electronAPI.showOpenDialog(options);
+      return { canceled: true, error: 'File dialog only available in desktop app' };
     },
 
     isElectron: () => isElectron

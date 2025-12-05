@@ -6,6 +6,9 @@ const QRCode = require('qrcode');
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const { app } = require('electron');
+const https = require('https');
+const tls = require('tls');
+const selfsigned = require('selfsigned');
 
 class WebServerService {
   constructor(moduleManager, onlineService, offlineService, syncService) {
@@ -18,6 +21,12 @@ class WebServerService {
     this.port = 3456;
     this.isRunning = false;
     this.displayAddress = null;
+    this.tls = {
+      enabled: false,
+      keyPath: null,
+      certPath: null,
+      passphrase: null
+    };
 
     // Config file for persisting server settings
     this.configFile = path.join(app.getPath('userData'), 'data', 'server-config.json');
@@ -33,6 +42,12 @@ class WebServerService {
           const parsed = JSON.parse(raw);
           if (parsed && parsed.displayAddress) this.displayAddress = parsed.displayAddress;
           if (parsed && parsed.port) this.port = parsed.port;
+          if (parsed && parsed.tls) {
+            this.tls = { ...this.tls, ...parsed.tls };
+            if (this.tls.keyPath && this.tls.certPath) {
+              this.tls.enabled = true;
+            }
+          }
         } catch (e) {
           console.warn('Failed to read server config, using defaults:', e && e.message);
         }
@@ -40,6 +55,108 @@ class WebServerService {
     } catch (e) {
       console.warn('Error ensuring server config directory:', e && e.message);
     }
+  }
+
+  setTLSOptions({ keyPath, certPath, passphrase } = {}) {
+    if (keyPath && certPath) {
+      this.tls.enabled = true;
+      this.tls.keyPath = keyPath;
+      this.tls.certPath = certPath;
+      this.tls.passphrase = passphrase || null;
+      try {
+        const cfg = this._readConfigFileSync();
+        cfg.tls = { keyPath: this.tls.keyPath, certPath: this.tls.certPath };
+        fsSync.writeFileSync(this.configFile, JSON.stringify(cfg, null, 2));
+      } catch (e) {
+        // Non-fatal
+      }
+      return { success: true };
+    }
+    // disable TLS if not provided
+    this.tls.enabled = false;
+    this.tls.keyPath = null;
+    this.tls.certPath = null;
+    this.tls.passphrase = null;
+    return { success: true };
+  }
+
+  async generateSelfSignedCerts() {
+    // Generate self-signed certs and write to app data folder
+    try {
+      const dataDir = path.dirname(this.configFile);
+      if (!fsSync.existsSync(dataDir)) fsSync.mkdirSync(dataDir, { recursive: true });
+
+      // Build altNames from local IPs + localhost
+      const localIps = this.getLocalIPAddresses().map(i => i.address);
+      const altNames = [
+        { type: 2, value: 'localhost' }, // DNS
+        { type: 7, ip: '127.0.0.1' },   // IP
+        { type: 7, ip: '::1' },         // IPv6
+        ...localIps.filter(Boolean).map(ip => ({ type: 7, ip }))
+      ];
+
+      // Generate CA certificate first
+      const caAttrs = [{ name: 'commonName', value: 'Billion Desktop CA' }];
+      const caOpts = { days: 3650, keySize: 2048, algorithm: 'sha256' };
+      const caPems = selfsigned.generate(caAttrs, caOpts);
+
+      const caKeyPath = path.join(dataDir, 'ca-key.pem');
+      const caCertPath = path.join(dataDir, 'ca-cert.pem');
+      fsSync.writeFileSync(caKeyPath, caPems.private);
+      fsSync.writeFileSync(caCertPath, caPems.cert);
+
+      // Now generate server cert signed by CA
+      const serverAttrs = [{ name: 'commonName', value: 'localhost' }];
+      const serverOpts = { 
+        days: 365, 
+        keySize: 2048, 
+        algorithm: 'sha256', 
+        extensions: [
+          { name: 'basicConstraints', cA: false },
+          { name: 'keyUsage', digitalSignature: true, keyEncipherment: true },
+          { name: 'extKeyUsage', serverAuth: true }
+        ], 
+        altNames,
+        signWith: caPems.private // Sign with CA private key
+      };
+      const serverPems = selfsigned.generate(serverAttrs, serverOpts);
+
+      const keyPath = path.join(dataDir, 'server-key.pem');
+      const certPath = path.join(dataDir, 'server-cert.pem');
+
+      fsSync.writeFileSync(keyPath, serverPems.private);
+      fsSync.writeFileSync(certPath, serverPems.cert);
+
+      this.tls.enabled = true;
+      this.tls.keyPath = keyPath;
+      this.tls.certPath = certPath;
+      this.tls.passphrase = null;
+
+      // Persist config
+      try {
+        const cfg = this._readConfigFileSync();
+        cfg.tls = { keyPath: keyPath, certPath: certPath };
+        fsSync.writeFileSync(this.configFile, JSON.stringify(cfg, null, 2));
+      } catch (e) {}
+
+      return { success: true, keyPath, certPath };
+    } catch (e) {
+      return { success: false, error: e.message || String(e) };
+    }
+  }
+
+  async regenerateTLS() {
+    return this.generateSelfSignedCerts();
+  }
+
+  _readConfigFileSync() {
+    try {
+      if (fsSync.existsSync(this.configFile)) {
+        const raw = fsSync.readFileSync(this.configFile, 'utf-8');
+        return JSON.parse(raw || '{}');
+      }
+    } catch (e) {}
+    return { displayAddress: this.displayAddress, port: this.port };
   }
 
   getLocalIPAddress() {
@@ -102,7 +219,8 @@ class WebServerService {
   setDisplayAddress(displayAddress) {
     this.displayAddress = displayAddress;
     try {
-      const cfg = { displayAddress: this.displayAddress, port: this.port };
+      const cfg = this._readConfigFileSync();
+      cfg.displayAddress = this.displayAddress;
       fsSync.writeFileSync(this.configFile, JSON.stringify(cfg, null, 2));
     } catch (err) {
       console.error('Failed to persist server config:', err && err.message);
@@ -123,6 +241,13 @@ class WebServerService {
 
     // Serve static files (renderer)
     const rendererPath = path.join(__dirname, '../../renderer');
+    // Explicitly expose vendor libs to ensure clients on LAN can fetch them
+    this.app.get('/libs/jsQR.js', (req, res) => {
+      res.sendFile(path.join(rendererPath, 'libs', 'jsQR.js'));
+    });
+    this.app.get('/libs/jsQR.min.js', (req, res) => {
+      res.sendFile(path.join(rendererPath, 'libs', 'jsQR.js'));
+    });
     this.app.use(express.static(rendererPath));
 
     // API Routes
@@ -137,23 +262,53 @@ class WebServerService {
       try {
         await new Promise((resolve, reject) => {
           // Bind to 0.0.0.0 so other devices on the LAN can connect
-          this.server = this.app.listen(this.port, '0.0.0.0', () => {
-            this.isRunning = true;
-            resolve();
-          }).on('error', (err) => {
-            reject(err);
-          });
+          if (this.tls && this.tls.enabled && this.tls.keyPath && this.tls.certPath) {
+            // Try to load key/cert
+            try {
+              const key = fsSync.readFileSync(this.tls.keyPath);
+              const cert = fsSync.readFileSync(this.tls.certPath);
+              const creds = this.tls.passphrase ? { key, cert, passphrase: this.tls.passphrase } : { key, cert };
+              
+              // Try to load CA cert for full chain
+              try {
+                const caCertPath = path.join(path.dirname(this.tls.certPath), 'ca-cert.pem');
+                if (fsSync.existsSync(caCertPath)) {
+                  const ca = fsSync.readFileSync(caCertPath);
+                  creds.ca = [ca];
+                }
+              } catch (e) {
+                // Ignore if CA cert not found
+              }
+              
+              this.server = https.createServer(creds, this.app).listen(this.port, '0.0.0.0', () => {
+                this.isRunning = true;
+                resolve();
+              }).on('error', (err) => reject(err));
+            } catch (err) {
+              return reject(err);
+            }
+          } else {
+            this.server = this.app.listen(this.port, '0.0.0.0', () => {
+              this.isRunning = true;
+              resolve();
+            }).on('error', (err) => {
+              reject(err);
+            });
+          }
         });
 
         // successful bind
         // Use provided displayAddress if set in instance, else pick first local IP
         const ipAddress = this.displayAddress || this.getLocalIPAddress();
-        const url = `http://${ipAddress}:${this.port}`;
+        const protocol = (this.tls && this.tls.enabled) ? 'https' : 'http';
+        const url = `${protocol}://${ipAddress}:${this.port}`;
         const qrCode = await this.generateQRCode(url);
 
         // Persist chosen address/port
         try {
-          const cfg = { displayAddress: this.displayAddress || ipAddress, port: this.port };
+          const cfg = this._readConfigFileSync();
+          cfg.displayAddress = this.displayAddress || ipAddress;
+          cfg.port = this.port;
           fsSync.writeFileSync(this.configFile, JSON.stringify(cfg, null, 2));
         } catch (e) {
           console.warn('Failed to persist server config after start:', e && e.message);
@@ -459,7 +614,8 @@ class WebServerService {
     // Make this async to optionally include a QR code when running
     if (this.isRunning) {
       const ipAddress = this.displayAddress || this.getLocalIPAddress();
-      const url = `http://${ipAddress}:${this.port}`;
+      const protocol = (this.tls && this.tls.enabled) ? 'https' : 'http';
+      const url = `${protocol}://${ipAddress}:${this.port}`;
       return (async () => {
         const qr = await this.generateQRCode(url).catch(() => null);
         return {
