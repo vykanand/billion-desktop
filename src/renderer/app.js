@@ -1,4 +1,40 @@
 
+// Ensure a global `API` exists. `api-wrapper.js` usually defines this.
+if (!window.API) {
+  window.API = {
+    isElectron: () => false,
+    getModules: () => Promise.resolve([]),
+    createModule: () => Promise.reject(new Error('API not available')),
+    updateModule: () => Promise.reject(new Error('API not available')),
+    deleteModule: () => Promise.reject(new Error('API not available')),
+    onlineFetchRecords: () => Promise.reject(new Error('API not available')),
+    offlineFetchRecords: () => Promise.reject(new Error('API not available')),
+    onlineFetchData: () => Promise.reject(new Error('API not available')),
+    offlineFetchData: () => Promise.reject(new Error('API not available')),
+    onlineCreateRecord: () => Promise.reject(new Error('API not available')),
+    offlineCreateRecord: () => Promise.reject(new Error('API not available')),
+    onlineUpdateRecord: () => Promise.reject(new Error('API not available')),
+    offlineUpdateRecord: () => Promise.reject(new Error('API not available')),
+    onlineDeleteRecord: () => Promise.reject(new Error('API not available')),
+    offlineDeleteRecord: () => Promise.reject(new Error('API not available')),
+    fetchApiMetadata: () => Promise.reject(new Error('API not available')),
+    offlineAddField: () => Promise.reject(new Error('API not available')),
+    startWebServer: () => Promise.reject(new Error('API not available')),
+    stopWebServer: () => Promise.reject(new Error('API not available')),
+    getServerStatus: () => Promise.resolve({ success: true, isRunning: false }),
+    getSyncConfigs: () => Promise.resolve({ success: true, configs: [] }),
+    saveSyncConfig: () => Promise.reject(new Error('API not available')),
+    executeSync: () => Promise.reject(new Error('API not available')),
+    getSyncMappings: () => Promise.reject(new Error('API not available')),
+    getLocalIPs: () => Promise.resolve({ success: true, ips: [] }),
+    setWebServerTLS: () => Promise.reject(new Error('API not available')),
+    regenerateWebServerTLS: () => Promise.reject(new Error('API not available')),
+    showOpenDialog: () => Promise.reject(new Error('API not available')),
+    getCACert: () => Promise.reject(new Error('API not available')),
+    regenerateServerInfo: () => Promise.reject(new Error('API not available'))
+  };
+}
+
 // State Management
 let currentModule = null;
 let currentRecord = null;
@@ -26,11 +62,66 @@ function updateTLSStatus(enabled, text = null) {
 document.addEventListener('DOMContentLoaded', async () => {
   await loadModules();
   initializeEventListeners();
+  relocateModalsToBody();
+  // Close active modal with Escape key
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' || e.key === 'Esc') {
+      const active = document.querySelector('.modal.active');
+      if (active) closeModal(active);
+    }
+  });
   await checkServerStatus();
   updateUIForEnvironment();
   // Initialize developer settings from localStorage
   initDevSettings();
+  // Wire settings picker button for attaching scanner to fields
+  const attachBtn = document.getElementById('btn-attach-scan-to-field');
+  if (attachBtn) attachBtn.addEventListener('click', (e) => { e.preventDefault(); window.enableScannerFieldPicker(); });
 });
+
+// Move modal elements to document.body to avoid being clipped by transformed/overflowed ancestors
+function relocateModalsToBody() {
+  try {
+    const modals = Array.from(document.querySelectorAll('.modal'));
+    modals.forEach(m => {
+      if (m.parentElement !== document.body) {
+        console.info('relocateModalsToBody: moving modal', m.id);
+        document.body.appendChild(m);
+      }
+    });
+  } catch (e) {
+    console.warn('relocateModalsToBody: failed', e);
+  }
+}
+
+// Unified modal helpers: open/close with safe guards and cleanup
+function openModal(modal) {
+  if (!modal) return;
+  try {
+    // Ensure modal is a direct child of body
+    if (modal.parentElement !== document.body) document.body.appendChild(modal);
+    modal.classList.add('active');
+    modal.setAttribute('aria-hidden', 'false');
+    // Remove any temporary inline hiding styles
+    modal.style.removeProperty('display');
+    modal.style.removeProperty('z-index');
+  } catch (e) {
+    console.warn('openModal failed', e);
+  }
+}
+
+function closeModal(modal) {
+  if (!modal) return;
+  try {
+    modal.classList.remove('active');
+    modal.setAttribute('aria-hidden', 'true');
+    // Remove diagnostics fallback inline styles if present
+    modal.style.removeProperty('display');
+    modal.style.removeProperty('z-index');
+  } catch (e) {
+    console.warn('closeModal failed', e);
+  }
+}
 
 // Check if running in Electron or Web and adapt UI
 function updateUIForEnvironment() {
@@ -114,69 +205,41 @@ function initScanner() {
       openCameraAndScan();
     });
   }
-  document.getElementById("openCameraBtn").addEventListener("click", function() {
-    openCameraAndScan();
-  });
-  document.getElementById("accessMessage-text").addEventListener("click", function() {
-    openCameraAndScan();
-  });
-  document.getElementById("retryCameraBtn").addEventListener("click", function() {
-    openCameraAndScan();
-  });
-  const manualBtn = document.getElementById('manualDetectBtn');
-  if (manualBtn) {
-    manualBtn.addEventListener('click', function() {
-      scannerLog('Manual detect pressed', 'info');
-      detectNow();
-    });
-  }
-
-  // If page does not contain a manual detect button, inject a small one
-  if (!manualBtn) {
-    try {
-      const injected = document.createElement('button');
-      injected.id = 'manualDetectBtn';
-      injected.type = 'button';
-      injected.className = 'manual-detect-btn';
-      injected.textContent = 'Detect Now';
-      injected.style.position = 'absolute';
-      injected.style.right = '12px';
-      injected.style.bottom = '12px';
-      injected.style.zIndex = '1200';
-      injected.style.padding = '8px 12px';
-      injected.style.background = '#ffffffcc';
-      injected.style.border = '1px solid #ddd';
-      injected.style.borderRadius = '6px';
-      injected.style.cursor = 'pointer';
-      injected.addEventListener('click', function() {
-        scannerLog('Injected manual detect pressed', 'info');
-        // If camera not streaming, open it first and then run a single-frame detect
-        if (video && video.readyState === video.HAVE_ENOUGH_DATA) {
-          detectNow();
-        } else {
-          // open camera and after metadata load do a single-frame detect
-          openCameraAndScan();
-          const once = function() {
-            detectNow();
-            video.removeEventListener('loadedmetadata', once);
-          };
-          video.addEventListener('loadedmetadata', once, { once: true });
-        }
-      });
-      // append to scan container if present, otherwise body
-      const scanContainer = document.getElementById('scan');
-      (scanContainer || document.body).appendChild(injected);
-    } catch (e) {
-      scannerLog('Failed to inject manualDetectBtn: ' + (e?.message || e), 'warn');
-    }
-  }
+  // Camera overlay buttons removed: scanner modal uses its native controls.
+  // Keep retry button handler (camera error) but point it to start scanner via modal.
+  const retryCameraBtnEl = document.getElementById("retryCameraBtn");
+  if (retryCameraBtnEl) retryCameraBtnEl.addEventListener("click", () => openScannerModal(window.__scannerTargetField));
+  // Overlay/manual detect buttons removed: rely on modal-native controls and programmatic API.
   document.getElementById("use-scanned").addEventListener("click", function() {
     const code = document.getElementById("url-result").innerText;
-    if (window.__scannerTargetField) {
-      const target = document.getElementById(window.__scannerTargetField);
-      if (target) {
-        target.value = code;
+    try {
+      if (window.__scannerTargetField) {
+        const possibleIds = [
+          window.__scannerTargetField,
+          `field-${window.__scannerTargetField}`
+        ];
+        let applied = false;
+        for (const id of possibleIds) {
+          const target = document.getElementById(id);
+          if (target) {
+            if (target.type === 'checkbox') target.checked = !!code; else target.value = code;
+            target.dispatchEvent(new Event('input', { bubbles: true }));
+            target.focus();
+            applied = true;
+            showScanNotification(`Applied scanned value to ${id}`, true, false);
+            scannerLog(`Applied scanned value to ${id}`, 'info');
+            break;
+          }
+        }
+        if (!applied) {
+          scannerLog(`Could not find target input for scanned value: ${window.__scannerTargetField}`, 'warn');
+          showScanNotification('Scanned value available — no target input found', true, true);
+        }
+      } else {
+        showScanNotification('Scanned value available — no target field configured', true, true);
       }
+    } catch (e) {
+      scannerLog('Error applying scanned value via Use Scanned button: ' + (e?.message || e), 'error');
     }
     closeScannerModal();
   });
@@ -579,14 +642,14 @@ window.openScannerModal = function(targetFieldName) {
   window.__scannerTargetField = targetFieldName;
   window.__lastScanValue = '';
   const modal = document.getElementById('scanner-modal');
-  modal.classList.add('active');
+  openModal(modal);
   initScanner();
 };
 
 window.closeScannerModal = function() {
   stopScanner();
   const modal = document.getElementById('scanner-modal');
-  modal.classList.remove('active');
+  closeModal(modal);
   window.__scannerTargetField = null;
 };
 
@@ -846,25 +909,27 @@ function handleDetectedCode(code) {
 
     // Auto-fill target form field when scanner was opened for a specific field
     try {
-      // prefer the window-scoped target field; ensure it's not null/undefined
       const targetFieldName = (typeof window.__scannerTargetField !== 'undefined' && window.__scannerTargetField !== null) ? window.__scannerTargetField : null;
       if (targetFieldName) {
-        const input = document.getElementById(`field-${targetFieldName}`);
-        if (input) {
-          // set value depending on input type
-          if (input.type === 'checkbox') {
-            input.checked = !!data;
-          } else {
-            input.value = data;
+        // Try a few common id formats: exact id, prefixed `field-` id
+        const candidates = [targetFieldName, `field-${targetFieldName}`];
+        let applied = false;
+        for (const id of candidates) {
+          const input = document.getElementById(id);
+          if (input) {
+            if (input.type === 'checkbox') input.checked = !!data; else input.value = data;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.focus();
+            showScanNotification(`Applied scanned value to ${id}`, true, false);
+            scannerLog(`Applied scanned value to ${id}`, 'info');
+            applied = true;
+            // close scanner modal after a short delay so user sees UI
+            setTimeout(() => { try { window.closeScannerModal(); } catch (e) {} }, 250);
+            break;
           }
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-          input.focus();
-          showScanNotification(`Applied scanned value to ${targetFieldName}`, true, false);
-          scannerLog(`Applied scanned value to field-${targetFieldName}`, 'info');
-          // close scanner modal after a short delay so user sees UI
-          setTimeout(() => { try { window.closeScannerModal(); } catch (e) {} }, 250);
-        } else {
-          scannerLog(`No input found with id field-${targetFieldName} to apply scanned value`, 'warn');
+        }
+        if (!applied) {
+          scannerLog(`No input found for ${targetFieldName} (tried ${candidates.join(', ')})`, 'warn');
         }
       }
     } catch (e) {
@@ -1019,6 +1084,83 @@ let __scannerAnimation = null;
 let __lastScanValue = '';
 let __scannerTargetField = null;
 
+// Attach a small scan button next to any input/textarea/select by id
+window.attachScanButtonToInput = function(fieldId) {
+  try {
+    const input = document.getElementById(fieldId);
+    if (!input) return false;
+    // avoid duplicate buttons
+    if (input.nextElementSibling && input.nextElementSibling.classList && input.nextElementSibling.classList.contains('scan-field-btn')) return true;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'scan-field-btn';
+    btn.title = 'Scan and fill';
+    btn.innerText = '📷';
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      // set the scanner target to this input's id (the handler will try prefixed ids too)
+      window.openScannerModal(fieldId);
+    });
+    input.insertAdjacentElement('afterend', btn);
+    return true;
+  } catch (e) {
+    scannerLog('attachScanButtonToInput failed: ' + (e?.message || e), 'warn');
+    return false;
+  }
+};
+
+// Enable a one-shot picker that lets the user click any input to attach the scanner button
+window.enableScannerFieldPicker = function() {
+  try {
+    // show hint overlay
+    let hint = document.getElementById('scanner-picker-hint');
+    if (!hint) {
+      hint = document.createElement('div');
+      hint.id = 'scanner-picker-hint';
+      hint.className = 'scanner-picker-hint';
+      hint.textContent = 'Click any input to attach scanner button. Click outside or press Esc to cancel.';
+      document.body.appendChild(hint);
+    }
+
+    function cancelPicker() {
+      document.removeEventListener('click', onPick, true);
+      document.removeEventListener('keydown', onKeydown, true);
+      try { hint.remove(); } catch (e) {}
+    }
+
+    function onKeydown(ev) {
+      if (ev.key === 'Escape') {
+        cancelPicker();
+        showScanNotification('Scanner attach cancelled', true, false);
+      }
+    }
+
+    function onPick(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const target = ev.target.closest('input, textarea, select');
+      if (!target) {
+        showScanNotification('No input selected. Try again or press Esc to cancel.', true, true);
+        return;
+      }
+      // ensure input has an id
+      if (!target.id) {
+        target.id = 'field-' + Math.random().toString(36).slice(2, 9);
+      }
+      const id = target.id;
+      const ok = window.attachScanButtonToInput(id);
+      if (ok) showScanNotification(`Attached scanner button to ${id}`, true, false);
+      else showScanNotification('Failed to attach scanner button', true, true);
+      cancelPicker();
+    }
+
+    document.addEventListener('click', onPick, true);
+    document.addEventListener('keydown', onKeydown, true);
+  } catch (e) {
+    scannerLog('enableScannerFieldPicker failed: ' + (e?.message || e), 'warn');
+  }
+};
+
 function openScannerModal(targetFieldName) {
   // Delegate to window-scoped implementation (handles mobile vs desktop)
   if (window.openScannerModal) return window.openScannerModal(targetFieldName);
@@ -1168,6 +1310,9 @@ function initializeEventListeners() {
   safe('module-mode')?.addEventListener('change', toggleModeConfig);
   safe('btn-fetch-metadata')?.addEventListener('click', fetchMetadata);
 
+  // Settings button (desktop)
+  safe('btn-settings')?.addEventListener('click', openSettingsModal);
+
   // Record Modal
   safe('btn-add-record')?.addEventListener('click', () => openRecordModal());
   safe('btn-cancel-record')?.addEventListener('click', closeRecordModal);
@@ -1205,21 +1350,24 @@ function initializeEventListeners() {
   // Close modals on background click
   document.querySelectorAll('.modal').forEach(modal => {
     modal.addEventListener('click', (e) => {
-      if (e.target === modal) modal.classList.remove('active');
+      if (e.target === modal) closeModal(modal);
     });
   });
 
   // Close buttons
   document.querySelectorAll('.close').forEach(btn => {
-    btn.addEventListener('click', () => document.querySelectorAll('.modal').forEach(m => m.classList.remove('active')));
+    btn.addEventListener('click', (e) => {
+      const modal = e.currentTarget.closest('.modal');
+      if (modal) closeModal(modal);
+    });
   });
 
   // Mobile nav
   safe('nav-home')?.addEventListener('click', () => {
     document.getElementById('welcome-screen').scrollIntoView({behavior:'smooth'});
-    document.getElementById('server-modal')?.classList.remove('active');
-    document.getElementById('sync-modal')?.classList.remove('active');
-    document.getElementById('settings-modal')?.classList.remove('active');
+    closeModal(document.getElementById('server-modal'));
+    closeModal(document.getElementById('sync-modal'));
+    closeModal(document.getElementById('settings-modal'));
   });
 
   safe('nav-settings')?.addEventListener('click', () => {
@@ -1272,6 +1420,8 @@ function initDevSettings() {
     console.warn('Dev settings init failed:', err);
   }
 }
+
+// Scanner demo buttons removed - clean version
 
 // Developer-only diagnostics: log input focus, blur and pointer events.
 // Enabled when Developer Settings are toggled on to help reproduce focus/time-input bugs.
@@ -1678,19 +1828,20 @@ function openModuleModal(editMode = false) {
     toggleModeConfig();
   } else {
     title.textContent = 'Create Module';
-    document.getElementById('module-form').reset();
-    document.getElementById('module-mode').disabled = false;
+    document.getElementById('module-form')?.reset();
+    if (document.getElementById('module-mode')) document.getElementById('module-mode').disabled = false;
     toggleModeConfig();
   }
   
-  modal.classList.add('active');
+  openModal(modal);
 }
 
 function closeModuleModal() {
-  document.getElementById('module-modal').classList.remove('active');
-  document.getElementById('module-form').reset();
+  const modal = document.getElementById('module-modal');
+  closeModal(modal);
+  document.getElementById('module-form')?.reset();
   fetchedMetadata = null;
-  document.getElementById('metadata-preview').style.display = 'none';
+  if (document.getElementById('metadata-preview')) document.getElementById('metadata-preview').style.display = 'none';
 }
 
 // Sidebar toggle for mobile
@@ -1964,11 +2115,12 @@ function openRecordModal(record = null) {
     });
   });
 
-  modal.classList.add('active');
+  openModal(modal);
 }
 
 function closeRecordModal() {
-  document.getElementById('record-modal').classList.remove('active');
+  const modal = document.getElementById('record-modal');
+  closeModal(modal);
   currentRecord = null;
 }
 
@@ -2051,14 +2203,30 @@ async function deleteRecord(recordId) {
 
 // Add Field functionality
 function openAddFieldModal() {
-  if (!currentModule || currentModule.mode !== 'offline') return;
-  
-  document.getElementById('add-field-form').reset();
-  document.getElementById('add-field-modal').classList.add('active');
+  if (!currentModule || currentModule.mode !== 'offline') {
+    console.info('openAddFieldModal: aborted, currentModule:', currentModule);
+    return;
+  }
+
+  // Be defensive: the form/modal may not exist in some DOM states
+  const form = document.getElementById('add-field-form');
+  const modal = document.getElementById('add-field-modal');
+  console.info('openAddFieldModal: called, currentModule:', currentModule, 'form:', !!form, 'modal:', !!modal);
+  form?.reset();
+
+  if (modal) {
+    // Normal path: use unified opener which also ensures modal is attached to body
+    openModal(modal);
+
+    // No inline fallback; rely on CSS and relocateModalsToBody to ensure visibility
+  } else {
+    console.warn('openAddFieldModal: modal element not found');
+  }
 }
 
 function closeAddFieldModal() {
-  document.getElementById('add-field-modal').classList.remove('active');
+  const modal = document.getElementById('add-field-modal');
+  closeModal(modal);
 }
 
 async function saveCustomField() {
@@ -2091,7 +2259,7 @@ async function saveCustomField() {
 // Sync Management
 async function openSyncModal() {
   const modal = document.getElementById('sync-modal');
-  modal.classList.add('active');
+  openModal(modal);
   
   // Load modules for sync
   await populateSyncModules();
@@ -2099,7 +2267,7 @@ async function openSyncModal() {
 }
 
 function closeSyncModal() {
-  document.getElementById('sync-modal').classList.remove('active');
+  closeModal(document.getElementById('sync-modal'));
 }
 
 async function populateSyncModules() {
@@ -2261,9 +2429,9 @@ async function saveSyncConfig() {
     if (result.success) {
       await loadSyncConfigs();
       switchTab('sync-list');
-      document.getElementById('sync-form').reset();
-      document.getElementById('mappings-container').style.display = 'none';
-      document.getElementById('btn-save-sync').style.display = 'none';
+      document.getElementById('sync-form')?.reset();
+      if (document.getElementById('mappings-container')) document.getElementById('mappings-container').style.display = 'none';
+      if (document.getElementById('btn-save-sync')) document.getElementById('btn-save-sync').style.display = 'none';
       showSuccess('Sync configuration saved successfully');
     } else {
       showError(result.error);
@@ -2701,19 +2869,19 @@ async function showServerModal(serverInfo = null) {
     // ignore UI wiring failures
   }
 
-  modal.classList.add('active');
+  openModal(modal);
 }
 
 function closeServerModal() {
-  document.getElementById('server-modal').classList.remove('active');
+  closeModal(document.getElementById('server-modal'));
 }
 
 function openSettingsModal() {
-  document.getElementById('settings-modal').classList.add('active');
+  openModal(document.getElementById('settings-modal'));
 }
 
 function closeSettingsModal() {
-  document.getElementById('settings-modal').classList.remove('active');
+  closeModal(document.getElementById('settings-modal'));
 }
 
 async function copyServerUrl() {

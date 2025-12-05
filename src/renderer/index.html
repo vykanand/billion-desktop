@@ -20,7 +20,12 @@
           <button id="btn-sync-manager" class="btn btn-secondary">
             🔄 Sync Manager
           </button>
+          <button id="btn-settings" class="btn btn-secondary">
+            ⚙️ Settings
+          </button>
         </div>
+
+       
       </header>
 
       <div class="main-container">
@@ -93,10 +98,6 @@
                   <div id="scan" class="scan-container">
                     <video id="vid" class="scan-video" autoplay playsinline></video>
                     <div id="accessMessage" class="position-absolute top-50 start-50 fw-400 d-flex flex-column align-items-center justify-content-center">
-                      <button id="openCameraBtn" class="openCameraBtn">
-                        <img class="access-icon-img" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTEyIDJDMTMuMSAyIDE0IDIuOSAxNCA0VjE2QzE0IDE3LjEgMTMuMSAxOCA5IDE4QzQuOSAxOCA0IDE3LjEgNCAxNlY0QzQgMi45IDQuOSAyIDYgMkg5QzEwLjEgMiAxMSAyLjkgMTEgNFY2SDR2MTBjMC41IDAgMSAuNCAxIDFoNnptLTMgMTRjMC0uNTUtLjQ1LTEtMS0xcy0xIC40NS0xIDFjMCAuNTUuNDUgMSAxIDFzMS0uNDUgMS0xem0tMi0xMGMwLS41NS40NS0xIDEtMXMxIC40NSAxIDFjMC41NS40NSAxIDEtLjQ1IDFzLTEgLjQ1LTEgMXoiIGZpbGw9IiNmZmYiLz4KPC9zdmc+" alt="Webcam Access Icon">
-                      </button>
-                      <button id="manualDetectBtn" class="btn btn-sm" style="margin-top:8px;margin-left:8px;">Detect Now</button>
                       <span id="accessMessage-text" class="text-center text-white fs-6">Use your webcam to Scan</span>
                     </div>
                     <div id="cameraError" class="position-absolute top-50 start-50 fw-400 d-none text-center text-white">
@@ -121,267 +122,159 @@
                     <div id="scanner-debug-content" class="scanner-debug-content"></div>
                   </div>
                 </div>
-
-                  </div>
-
-
-
-
-                </div>
                 <div class="modal-footer">
-                  <button id="btn-use-scan" class="btn btn-primary" disabled>
-                    Use Scanned Value
-                  </button>
-                  <button id="btn-close-scanner" class="btn btn-secondary">
-                    Close
-                  </button>
+                  <button id="btn-use-scan" class="btn btn-primary" disabled>Use Scanned Value</button>
+                  <button id="btn-close-scanner" class="btn btn-secondary">Close</button>
                 </div>
               </div>
             </div>
 
             <div id="data-table-container" class="table-container">
-              <table id="data-table" class="data-table">
-                <thead id="table-head"></thead>
-                <tbody id="table-body"></tbody>
-              </table>
-              <p id="no-data-message" class="empty-state" style="display: none">
-                No records found
-              </p>
-            </div>
-          </div>
-        </main>
-      </div>
+                                <table id="data-table" class="data-table">
+                                  <thead id="table-head"></thead>
+                                  <tbody id="table-body"></tbody>
+                                </table>
+                                <p id="no-data-message" class="empty-state" style="display: none">No records found</p>
+                              </div>
+                            </div>
+                          </main>
+                        </div>
 
-      <!-- Module Modal -->
-      <div id="module-modal" class="modal">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h3 id="module-modal-title">Create Module</h3>
-            <span class="close">&times;</span>
-          </div>
-          <div class="modal-body">
-            <form id="module-form">
-              <div class="form-group">
-                <label for="module-name">Module Name *</label>
-                <input type="text" id="module-name" required />
-              </div>
+                        <!-- Module Modal -->
+                        <div id="module-modal" class="modal">
+                          <div class="modal-content">
+                            <div class="modal-header">
+                              <h3 id="module-modal-title">Create Module</h3>
+                              <span class="close">&times;</span>
+                            </div>
+                            <div class="modal-body">
+                              <form id="module-form">
+                                <div class="form-group">
+                                  <label for="module-name">Module Name *</label>
+                                  <input type="text" id="module-name" required />
+                                </div>
 
-              <div class="form-group">
-                <label for="module-mode">Mode *</label>
-                <select id="module-mode" required>
-                  <option value="offline">Offline (Local Excel/JSON)</option>
-                  <option value="online">Online (REST API)</option>
-                </select>
-              </div>
+                                <div class="form-group">
+                                  <label for="module-mode">Mode *</label>
+                                  <select id="module-mode" required>
+                                    <option value="offline">Offline (Local Excel/JSON)</option>
+                                    <option value="online">Online (REST API)</option>
+                                  </select>
+                                </div>
 
-              <div id="online-config" style="display: none">
-                <h4>API Configuration</h4>
+                                <div id="online-config" style="display: none">
+                                  <h4>API Configuration</h4>
 
-                <div class="form-group">
-                  <label for="api-list">List/Read All API *</label>
-                  <input
-                    type="text"
-                    id="api-list"
-                    placeholder="https://api.example.com/items"
-                  />
-                </div>
+                                  <div class="form-group">
+                                    <label for="api-list">List/Read All API *</label>
+                                    <input type="text" id="api-list" placeholder="https://api.example.com/items" />
+                                  </div>
 
-                <div class="form-group">
-                  <label for="api-create">Create API *</label>
-                  <input
-                    type="text"
-                    id="api-create"
-                    placeholder="https://api.example.com/items"
-                  />
-                </div>
+                                  <div class="form-group">
+                                    <label for="api-create">Create API *</label>
+                                    <input type="text" id="api-create" placeholder="https://api.example.com/items" />
+                                  </div>
 
-                <div class="form-group">
-                  <label for="api-update"
-                    >Update API * (use {id} for record ID)</label
-                  >
-                  <input
-                    type="text"
-                    id="api-update"
-                    placeholder="https://api.example.com/items/{id}"
-                  />
-                </div>
+                                  <div class="form-group">
+                                    <label for="api-update">Update API * (use {id} for record ID)</label>
+                                    <input type="text" id="api-update" placeholder="https://api.example.com/items/{id}" />
+                                  </div>
 
-                <div class="form-group">
-                  <label for="api-delete"
-                    >Delete API * (use {id} for record ID)</label
-                  >
-                  <input
-                    type="text"
-                    id="api-delete"
-                    placeholder="https://api.example.com/items/{id}"
-                  />
-                </div>
+                                  <div class="form-group">
+                                    <label for="api-delete">Delete API * (use {id} for record ID)</label>
+                                    <input type="text" id="api-delete" placeholder="https://api.example.com/items/{id}" />
+                                  </div>
 
-                <div class="form-group">
-                  <label for="api-headers">Headers (JSON format)</label>
-                  <textarea
-                    id="api-headers"
-                    rows="3"
-                    placeholder='{"Authorization": "Bearer token", "Content-Type": "application/json"}'
-                  ></textarea>
-                </div>
+                                  <div class="form-group">
+                                    <label for="api-headers">Headers (JSON format)</label>
+                                    <textarea id="api-headers" rows="3" placeholder='{"Authorization": "Bearer token", "Content-Type": "application/json"}'></textarea>
+                                  </div>
 
-                <div class="form-group">
-                  <label for="api-id-field">ID Field Name</label>
-                  <input
-                    type="text"
-                    id="api-id-field"
-                    value="id"
-                    placeholder="id"
-                  />
-                </div>
+                                  <div class="form-group">
+                                    <label for="api-id-field">ID Field Name</label>
+                                    <input type="text" id="api-id-field" value="id" placeholder="id" />
+                                  </div>
 
-                <button
-                  type="button"
-                  id="btn-fetch-metadata"
-                  class="btn btn-secondary"
-                >
-                  Fetch Metadata
-                </button>
-                <div
-                  id="metadata-preview"
-                  style="display: none; margin-top: 10px"
-                >
-                  <p><strong>Detected Fields:</strong></p>
-                  <ul id="metadata-fields-list"></ul>
-                </div>
-              </div>
+                                  <button type="button" id="btn-fetch-metadata" class="btn btn-secondary">Fetch Metadata</button>
+                                  <div id="metadata-preview" style="display: none; margin-top: 10px">
+                                    <p><strong>Detected Fields:</strong></p>
+                                    <ul id="metadata-fields-list"></ul>
+                                  </div>
+                                </div>
 
-              <div id="offline-config">
-                <p class="info-text">
-                  Offline modules will create local JSON and Excel files
-                  automatically.
-                </p>
-              </div>
-            </form>
-          </div>
-          <div class="modal-footer">
-            <button
-              type="button"
-              class="btn btn-secondary"
-              id="btn-cancel-module"
-            >
-              Cancel
-            </button>
-            <button type="button" class="btn btn-primary" id="btn-save-module">
-              Save Module
-            </button>
-          </div>
-        </div>
-      </div>
+                                <div id="offline-config">
+                                  <p class="info-text">Offline modules will create local JSON and Excel files automatically.</p>
+                                </div>
+                              </form>
+                            </div>
+                            <div class="modal-footer">
+                              <button type="button" class="btn btn-secondary" id="btn-cancel-module">Cancel</button>
+                              <button type="button" class="btn btn-primary" id="btn-save-module">Save Module</button>
+                            </div>
+                          </div>
+                        </div>
 
-      <!-- Record Modal -->
-      <div id="record-modal" class="modal">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h3 id="record-modal-title">Add Record</h3>
-            <span class="close">&times;</span>
-          </div>
-          <div class="modal-body">
-            <form id="record-form"></form>
-          </div>
-          <div class="modal-footer">
-            <button
-              type="button"
-              class="btn btn-secondary"
-              id="btn-cancel-record"
-            >
-              Cancel
-            </button>
-            <button type="button" class="btn btn-primary" id="btn-save-record">
-              Save Record
-            </button>
-          </div>
-        </div>
-      </div>
+                        <!-- Record Modal -->
+                        <div id="record-modal" class="modal">
+                          <div class="modal-content">
+                            <div class="modal-header">
+                              <h3 id="record-modal-title">Add Record</h3>
+                              <span class="close">&times;</span>
+                            </div>
+                            <div class="modal-body">
+                              <form id="record-form"></form>
+                            </div>
+                            <div class="modal-footer">
+                              <button type="button" class="btn btn-secondary" id="btn-cancel-record">Cancel</button>
+                              <button type="button" class="btn btn-primary" id="btn-save-record">Save Record</button>
+                            </div>
+                          </div>
+                        </div>
 
-      <!-- Sync Manager Modal -->
-      <div id="sync-modal" class="modal">
-        <div class="modal-content modal-large">
-          <div class="modal-header">
-            <h3>Sync Manager</h3>
-            <span class="close">&times;</span>
-          </div>
-          <div class="modal-body">
-            <div class="sync-tabs">
-              <button class="tab-btn active" data-tab="sync-list">
-                Sync Configurations
-              </button>
-              <button class="tab-btn" data-tab="create-sync">
-                Create New Sync
-              </button>
-            </div>
+                        <!-- Sync Manager Modal -->
+                        <div id="sync-modal" class="modal">
+                          <div class="modal-content modal-large">
+                            <div class="modal-header">
+                              <h3>Sync Manager</h3>
+                              <span class="close">&times;</span>
+                            </div>
+                            <div class="modal-body">
+                              <div class="sync-tabs">
+                                <button class="tab-btn active" data-tab="sync-list">Sync Configurations</button>
+                                <button class="tab-btn" data-tab="create-sync">Create New Sync</button>
+                              </div>
 
-            <div id="sync-list" class="tab-content active">
-              <div id="sync-configs-list" class="sync-configs-list">
-                <p class="empty-state">No sync configurations yet</p>
-              </div>
-            </div>
+                              <div id="sync-list" class="tab-content active">
+                                <div id="sync-configs-list" class="sync-configs-list">
+                                  <p class="empty-state">No sync configurations yet</p>
+                                </div>
+                              </div>
 
-            <div id="create-sync" class="tab-content">
-              <form id="sync-form">
-                <div class="form-group">
-                  <label for="sync-name">Sync Name *</label>
-                  <input type="text" id="sync-name" required />
-                </div>
+                              <div id="create-sync" class="tab-content">
+                                <form id="sync-form">
+                                  <div class="form-group">
+                                    <label for="sync-name">Sync Name *</label>
+                                    <input type="text" id="sync-name" required />
+                                  </div>
 
-                <div class="form-row">
-                  <div class="form-group">
-                    <label for="sync-source-module">Source Module *</label>
-                    <select id="sync-source-module" required></select>
-                  </div>
+                                  <div class="form-row">
+                                    <div class="form-group">
+                                      <label for="sync-source-module">Source Module *</label>
+                                      <select id="sync-source-module" required></select>
+                                    </div>
 
-                  <div class="form-group">
-                    <label for="sync-target-module">Target Module *</label>
-                    <select id="sync-target-module" required></select>
-                  </div>
-                </div>
+                                    <div class="form-group">
+                                      <label for="sync-target-module">Target Module *</label>
+                                      <select id="sync-target-module" required></select>
+                                    </div>
+                                  </div>
 
-                <div class="form-group">
-                  <label>
-                    <input type="checkbox" id="sync-bidirectional" />
-                    Bidirectional Sync
-                  </label>
-                </div>
+                                  <div class="form-group">
+                                    <label><input type="checkbox" id="sync-bidirectional"/> Bidirectional Sync</label>
+                                  </div>
 
-                <button
-                  type="button"
-                  id="btn-detect-mappings"
-                  class="btn btn-secondary"
-                >
-                  Detect Field Mappings
-                </button>
+                                  <button type="button" id="btn-detect-mappings" class="btn btn-secondary">Detect Field Mappings</button>
 
-                <div
-                  id="mappings-container"
-                  style="display: none; margin-top: 20px"
-                >
-                  <h4>Field Mappings</h4>
-                  <div id="mappings-list"></div>
-                </div>
-              </form>
-            </div>
-          </div>
-          <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" id="btn-close-sync">
-              Close
-            </button>
-            <button
-              type="button"
-              class="btn btn-primary"
-              id="btn-save-sync"
-              style="display: none"
-            >
-              Save Sync Config
-            </button>
-          </div>
-        </div>
-      </div>
 
       <!-- Add Field Modal -->
       <div id="add-field-modal" class="modal">
@@ -611,6 +504,9 @@
             <div style="display: flex; flex-direction: column; gap: 10px">
               <button class="btn btn-primary" id="settings-create-module">
                 Create Module
+              </button>
+              <button class="btn btn-secondary" id="btn-attach-scan-to-field">
+                📷 Attach Scanner To Field
               </button>
               <button class="btn btn-secondary" id="settings-sync-manager">
                 Sync Manager
