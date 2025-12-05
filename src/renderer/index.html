@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Billion Desktop - CRUD Manager</title>
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
   </head>
   <body>
     <div id="app">
@@ -121,10 +122,6 @@
                     <div id="scanner-debug-header" class="scanner-debug-header">Logs</div>
                     <div id="scanner-debug-content" class="scanner-debug-content"></div>
                   </div>
-                </div>
-                <div class="modal-footer">
-                  <button id="btn-use-scan" class="btn btn-primary" disabled>Use Scanned Value</button>
-                  <button id="btn-close-scanner" class="btn btn-secondary">Close</button>
                 </div>
               </div>
             </div>
@@ -399,6 +396,98 @@
                   padding-top: 8px;
                 "
               >
+
+            <!-- Barcode Modal (1D scan with camera & image upload) -->
+            <div id="barcode-modal" class="modal">
+              <div class="modal-content modal-large">
+                <div class="modal-header">
+                  <h3>Barcode Scanner Online</h3>
+                  <span class="close" id="barcode-close">&times;</span>
+                </div>
+                <div class="modal-body scanner-body">
+                  <div class="scanner-info">
+                    <div class="scanner-info-header">Scanner Information</div>
+                    <div class="scanner-info-content">
+                      <div class="scanner-status">
+                        <span class="status-label">Status:</span>
+                        <span id="scanner-status-text" class="status-text">Initializing...</span>
+                      </div>
+                      <div class="scanner-camera">
+                        <span class="status-label">Camera:</span>
+                        <span id="current-camera-text" class="status-text">Detecting...</span>
+                      </div>
+                      <div class="scanner-formats">
+                        <span class="status-label">Supported:</span>
+                        <span class="status-text">QR Codes, EAN-13, EAN-8, UPC-A, UPC-E, Code 128, Code 39</span>
+                      </div>
+                    </div>
+                  </div>
+                  <input style="display:none ;" type="checkbox" id="barcode-result-checker">
+                  <label for="barcode-result-checker"></label>
+                  <div style="display:none;" class="scan-container">
+                    <div id="barcode-camera">
+                      <select id="barcode-select-camera">
+                        <option>Camera not found!</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="qr-scanner-area" id="barcode-qr-scanner-area">
+                    <div class="qr-scanner-div">
+                      <div class="scan-btns">
+                        <button data-tab="camera" id="barcode-camerabtn" class="switchbtn activebtn"
+                          title="Click To Start Camera">Start Camera</button>
+                        <button data-tab="image" id="barcode-imagebtn" class="imagebtn"
+                          title="Click To Upload Barcode Image">Upload Image</button>
+                        <button data-tab="image" title="Paste Image From Clipboard" id="barcode-paste-btn"
+                          class="paste-btn">Paste Image</button>
+                      </div>
+                      <div class="scanner-wrapper">
+                        <div class="qr-scanner camera-scanner" id="barcode-camera-scanner">
+                          <div id="barcode-camera-label" class="scanner-label">Camera is starting...</div>
+                          <div id="barcode-camera-not-found" class="scanner-label">Camera not detected.</br> Please allow camera permissions...</div>
+                          <button title="Click To Start Camera" id="barcode-rescanqrbtn" class="rescanqrbtn">
+                            <img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAiIGhlaWdodD0iMjAiIHZpZXdCb3g9IjAgMCAyMCAyMCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTEwIDMuNUwxMy41IDEwSDEwVjE2LjVMMi41IDEwSDEwVjMuNVoiIGZpbGw9IndoaXRlIi8+Cjwvc3ZnPg==" alt="rescan-icon-white">
+                            Start Camera
+                          </button>
+                          <div id="barcode-qr-code-previewer"></div>
+                        </div>
+                        <div id="barcode-qrrr" class="qr-scanner image-scanner" title="Click To Upload Barcode Image">
+                          <img id="barcode-uploaded-qr-previewer" />
+                          <div id="barcode-image-label" class="scanner-label">
+                            <img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iODAiIGhlaWdodD0iODAiIHZpZXdCb3g9IjAgMCA4MCA4MCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTQwIDMwVjUwTTMwIDQwSDUwIiBzdHJva2U9IiM5OTk5OTkiIHN0cm9rZS13aWR0aD0iNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CjxjaXJjbGUgY3g9IjQwIiBjeT0iNDAiIHI9IjMwIiBzdHJva2U9IiM5OTk5OTkiIHN0cm9rZS13aWR0aD0iNCIvPgo8L3N2Zz4=" alt="upload_img" height="80" width="80">
+                            <span>Drag & Drop or Browse</span>
+                          </div>
+                          <input type="file" id="barcode-image-uploader" accept="image/*" class="image-uploader" hidden>
+                          <div class="image-not-found">Oops! Barcode not found in image!</div>
+                        </div>
+                      </div>
+                      <span id="barcode-switchbtn" class="switchbtn"></span>
+                      <div class="beep-wrapper">
+                        Beep
+                        <label class="switch">
+                          <input type="checkbox" id="barcode-beep-toggle" checked>
+                          <span class="slider round"></span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="result-area-div" id="barcode-result-area-div">
+                      <div class="result-hinttext">↓ Barcode Result ↓</div>
+                      <div class="result-area-wrapper" id="barcode-result-area-wrapper">
+                      </div>
+                    </div>
+                    <div class="log-section">
+                      <div class="log-header">
+                        <span>Console Logs</span>
+                        <button id="barcode-clear-logs" class="clear-logs-btn" title="Clear Logs">🗑️</button>
+                      </div>
+                      <div class="log-container" id="barcode-log-container">
+                        <div class="log-entry">Scanner initialized...</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
                 <h4>TLS / HTTPS</h4>
                 <p class="info-text">
                   Enable HTTPS for the local server. You can provide existing
@@ -505,9 +594,6 @@
               <button class="btn btn-primary" id="settings-create-module">
                 Create Module
               </button>
-              <button class="btn btn-secondary" id="btn-attach-scan-to-field">
-                📷 Attach Scanner To Field
-              </button>
               <button class="btn btn-secondary" id="settings-sync-manager">
                 Sync Manager
               </button>
@@ -549,6 +635,8 @@
 
     <script src="api-wrapper.js"></script>
     <script src="libs/jsQR.js"></script>
+    <script src="https://unpkg.com/qr-scanner@1.4.2/qr-scanner.umd.min.js" onload="console.log('QrScanner library loaded successfully')" onerror="console.error('Failed to load QrScanner library'); window.qrScannerLoadError=true;"></script>
+    <script src="https://unpkg.com/@zxing/library@0.18.6/umd/index.min.js" onload="console.log('ZXing library loaded')" onerror="console.error('Failed to load ZXing library')"></script>
     <script src="app.js"></script>
   </body>
 </html>

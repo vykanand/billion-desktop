@@ -122,9 +122,10 @@
       </div>
     </div>
 
-    <!-- Load libraries from CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.18.6/umd/index.min.js"></script>
+    <!-- Load libraries from local libs/ to avoid CDN at runtime -->
+    <script src="libs/jsQR.js"></script>
+    <script src="libs/zxing.min.js"></script>
+    <script src="libs/qr-scanner.umd.min.js"></script>
 
     <script>
       // Elements

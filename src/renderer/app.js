@@ -1,40 +1,4 @@
 
-// Ensure a global `API` exists. `api-wrapper.js` usually defines this.
-if (!window.API) {
-  window.API = {
-    isElectron: () => false,
-    getModules: () => Promise.resolve([]),
-    createModule: () => Promise.reject(new Error('API not available')),
-    updateModule: () => Promise.reject(new Error('API not available')),
-    deleteModule: () => Promise.reject(new Error('API not available')),
-    onlineFetchRecords: () => Promise.reject(new Error('API not available')),
-    offlineFetchRecords: () => Promise.reject(new Error('API not available')),
-    onlineFetchData: () => Promise.reject(new Error('API not available')),
-    offlineFetchData: () => Promise.reject(new Error('API not available')),
-    onlineCreateRecord: () => Promise.reject(new Error('API not available')),
-    offlineCreateRecord: () => Promise.reject(new Error('API not available')),
-    onlineUpdateRecord: () => Promise.reject(new Error('API not available')),
-    offlineUpdateRecord: () => Promise.reject(new Error('API not available')),
-    onlineDeleteRecord: () => Promise.reject(new Error('API not available')),
-    offlineDeleteRecord: () => Promise.reject(new Error('API not available')),
-    fetchApiMetadata: () => Promise.reject(new Error('API not available')),
-    offlineAddField: () => Promise.reject(new Error('API not available')),
-    startWebServer: () => Promise.reject(new Error('API not available')),
-    stopWebServer: () => Promise.reject(new Error('API not available')),
-    getServerStatus: () => Promise.resolve({ success: true, isRunning: false }),
-    getSyncConfigs: () => Promise.resolve({ success: true, configs: [] }),
-    saveSyncConfig: () => Promise.reject(new Error('API not available')),
-    executeSync: () => Promise.reject(new Error('API not available')),
-    getSyncMappings: () => Promise.reject(new Error('API not available')),
-    getLocalIPs: () => Promise.resolve({ success: true, ips: [] }),
-    setWebServerTLS: () => Promise.reject(new Error('API not available')),
-    regenerateWebServerTLS: () => Promise.reject(new Error('API not available')),
-    showOpenDialog: () => Promise.reject(new Error('API not available')),
-    getCACert: () => Promise.reject(new Error('API not available')),
-    regenerateServerInfo: () => Promise.reject(new Error('API not available'))
-  };
-}
-
 // State Management
 let currentModule = null;
 let currentRecord = null;
@@ -58,6 +22,44 @@ function updateTLSStatus(enabled, text = null) {
   tlsStatusEl.innerHTML = `<span class="tls-indicator ${enabled ? 'tls-indicator-green' : 'tls-indicator-red'}"></span>${text || (enabled ? 'TLS: enabled' : 'TLS: disabled')}`;
 }
 
+// Wait for QrScanner library to load
+async function waitForQrScanner() {
+  const maxWaitTime = 10000; // 10 seconds
+  const checkInterval = 100; // Check every 100ms
+  let waited = 0;
+
+  console.log('Waiting for QrScanner library to load...');
+
+  while (waited < maxWaitTime) {
+    // Check if script failed to load
+    if (window.qrScannerLoadError) {
+      console.error('QrScanner script failed to load from CDN');
+      return false;
+    }
+
+    if (typeof QrScanner !== 'undefined') {
+      console.log('QrScanner library loaded after', waited, 'ms');
+
+      // Test that it's working
+      try {
+        const hasCamera = await QrScanner.hasCamera();
+        console.log('Camera availability check:', hasCamera);
+        return true;
+      } catch (error) {
+        console.warn('QrScanner loaded but camera check failed:', error);
+        // Still return true as the library is loaded, camera check might fail due to permissions
+        return true;
+      }
+    }
+
+    await new Promise(resolve => setTimeout(resolve, checkInterval));
+    waited += checkInterval;
+  }
+
+  console.error('QrScanner library failed to load within', maxWaitTime, 'ms');
+  return false;
+}
+
 // Initialize App
 document.addEventListener('DOMContentLoaded', async () => {
   await loadModules();
@@ -74,9 +76,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   updateUIForEnvironment();
   // Initialize developer settings from localStorage
   initDevSettings();
-  // Wire settings picker button for attaching scanner to fields
-  const attachBtn = document.getElementById('btn-attach-scan-to-field');
-  if (attachBtn) attachBtn.addEventListener('click', (e) => { e.preventDefault(); window.enableScannerFieldPicker(); });
+
+  // Wait for QrScanner library to load
+  await waitForQrScanner();
 });
 
 // Move modal elements to document.body to avoid being clipped by transformed/overflowed ancestors
@@ -619,10 +621,16 @@ function validateUrl(url) {
 }
 
 function stopScanner() {
+  // Stop both stream variables for compatibility
   if (videoStream) {
     videoStream.getTracks().forEach(track => track.stop());
     videoStream = null;
   }
+  if (__scannerStream) {
+    __scannerStream.getTracks().forEach(track => track.stop());
+    __scannerStream = null;
+  }
+  __scannerRunning = false;
   if (scanTimeout) {
     clearTimeout(scanTimeout);
     scanTimeout = null;
@@ -638,19 +646,39 @@ function stopScanner() {
   if (debugDiv) { debugDiv.classList.remove('show'); debugDiv.classList.add('d-none'); }
 }
 
-window.openScannerModal = function(targetFieldName) {
+// Unified scanner opener: supports 'qr' (jsQR/BarcodeDetector) and 'barcode' (ZXing)
+window.openScannerModal = function(targetFieldName, scanType = 'qr') {
   window.__scannerTargetField = targetFieldName;
   window.__lastScanValue = '';
-  const modal = document.getElementById('scanner-modal');
-  openModal(modal);
-  initScanner();
+  window.__scannerType = scanType || 'qr';
+  if (scanType === 'barcode') {
+    const modal = document.getElementById('barcode-modal');
+    openModal(modal);
+    startBarcodeScanner();
+  } else {
+    const modal = document.getElementById('scanner-modal');
+    openModal(modal);
+    initScanner();
+    startScanner(); // Start the camera for QR scanning
+  }
 };
 
 window.closeScannerModal = function() {
-  stopScanner();
-  const modal = document.getElementById('scanner-modal');
-  closeModal(modal);
-  window.__scannerTargetField = null;
+  try {
+    // Stop whichever scanner is running
+    if (window.__scannerType === 'barcode') {
+      stopBarcodeScanner();
+      const modal = document.getElementById('barcode-modal');
+      closeModal(modal);
+    } else {
+      stopScanner();
+      const modal = document.getElementById('scanner-modal');
+      closeModal(modal);
+    }
+  } finally {
+    window.__scannerTargetField = null;
+    window.__scannerType = null;
+  }
 };
 
 // Desktop capture helpers
@@ -732,8 +760,6 @@ function handleDesktopComplete(value) {
   if (!value) return;
   window.__lastScanValue = value;
   document.getElementById('scanner-desktop-status').textContent = `Detected: ${value}`;
-  const useBtn = document.getElementById('btn-use-scan');
-  if (useBtn) useBtn.disabled = false;
 }
 
 async function handleImageUpload(e) {
@@ -944,7 +970,6 @@ window.__scanLoop = async function() {
   if (!window.__scannerRunning) return;
   const video = document.getElementById('scanner-video');
   const status = document.getElementById('scanner-status');
-  const useBtn = document.getElementById('btn-use-scan');
   if (!video) return;
 
   try {
@@ -960,7 +985,6 @@ window.__scanLoop = async function() {
             window.__lastScanValue = newValue;
             scannerLog(`New code detected: "${newValue}"`);
             if (status) status.textContent = `Detected: ${window.__lastScanValue}`;
-            if (useBtn) useBtn.disabled = false;
             
             // Show visual feedback
             const canvas = document.getElementById('scanner-canvas');
@@ -1009,7 +1033,6 @@ window.__scanLoop = async function() {
 window.scanOnce = async function() {
   const video = document.getElementById('scanner-video');
   const status = document.getElementById('scanner-status');
-  const useBtn = document.getElementById('btn-use-scan');
   if (!video) return;
 
   if (window.__barcodeDetector) {
@@ -1018,7 +1041,6 @@ window.scanOnce = async function() {
       if (results && results.length > 0) {
         window.__lastScanValue = results[0].rawValue || '';
         if (status) status.textContent = `Detected: ${window.__lastScanValue}`;
-        if (useBtn) useBtn.disabled = false;
       } else {
         if (status) status.textContent = 'No code detected in frame';
       }
@@ -1052,6 +1074,20 @@ window.useScannedValue = function() {
   window.closeScannerModal();
 };
 
+// Use-barcode handler: apply scanned barcode to target field (separate button)
+document.addEventListener('DOMContentLoaded', () => {
+    // wire barcode modal controls
+    const modalX = document.getElementById('barcode-close');
+    if (modalX) modalX.addEventListener('click', () => window.closeScannerModal());
+    const retryBtn = document.getElementById('barcode-retryCameraBtn');
+    if (retryBtn) retryBtn.addEventListener('click', () => {
+      // Hide error message before retrying
+      const errEl = document.getElementById('barcode-cameraError');
+      if (errEl) errEl.classList.add('d-none');
+      window.openScannerModal(window.__scannerTargetField, 'barcode');
+    });
+});
+
 // Play a beep sound for successful scan
 function playScanBeep() {
   try {
@@ -1084,82 +1120,857 @@ let __scannerAnimation = null;
 let __lastScanValue = '';
 let __scannerTargetField = null;
 
-// Attach a small scan button next to any input/textarea/select by id
-window.attachScanButtonToInput = function(fieldId) {
-  try {
-    const input = document.getElementById(fieldId);
-    if (!input) return false;
-    // avoid duplicate buttons
-    if (input.nextElementSibling && input.nextElementSibling.classList && input.nextElementSibling.classList.contains('scan-field-btn')) return true;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'scan-field-btn';
-    btn.title = 'Scan and fill';
-    btn.innerText = '📷';
-    btn.addEventListener('click', (e) => {
-      e.preventDefault();
-      // set the scanner target to this input's id (the handler will try prefixed ids too)
-      window.openScannerModal(fieldId);
-    });
-    input.insertAdjacentElement('afterend', btn);
-    return true;
-  } catch (e) {
-    scannerLog('attachScanButtonToInput failed: ' + (e?.message || e), 'warn');
+// ZXing dynamic loader and barcode scanner helpers
+window.__zxingLoaderPromise = null;
+function ensureZXingAvailable(timeout = 8000) {
+  if (window.BrowserMultiFormatReader || (window.ZXing && window.ZXing.BrowserMultiFormatReader)) return Promise.resolve();
+  if (window.__zxingLoaderPromise) return window.__zxingLoaderPromise;
+  window.__zxingLoaderPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.async = true;
+    // UMD bundle from unpkg
+    script.src = 'https://unpkg.com/@zxing/library@0.18.6/umd/index.min.js';
+    const timer = setTimeout(() => {
+      reject(new Error('ZXing load timed out'));
+    }, timeout);
+    script.onload = () => {
+      clearTimeout(timer);
+      // library exposes BrowserMultiFormatReader on global or under ZXing
+      if (window.BrowserMultiFormatReader || (window.ZXing && window.ZXing.BrowserMultiFormatReader) || window.ZXingBrowser) {
+        resolve();
+      } else {
+        // still resolve; code will check availability at runtime
+        resolve();
+      }
+    };
+    script.onerror = (e) => { clearTimeout(timer); reject(new Error('Failed to load ZXing library')); };
+    document.head.appendChild(script);
+  });
+  return window.__zxingLoaderPromise;
+}
+
+let __zxingReader = null;
+let __barcodeStream = null;
+
+// Global variables for barcode scanner
+let barcodeQrScanner = null;
+let barcodeCurrentMode = 'camera';
+let barcodeBeepEnabled = true;
+let zxingActive = false;
+let zxingReader = null;
+
+// Check if QrScanner library is loaded
+function checkQrScannerLibrary() {
+  if (typeof QrScanner === 'undefined') {
+    console.error('QrScanner library not loaded. Please check your internet connection and refresh the page.');
+    alert('Barcode scanner library not loaded. Please refresh the page.');
     return false;
   }
-};
 
-// Enable a one-shot picker that lets the user click any input to attach the scanner button
-window.enableScannerFieldPicker = function() {
+  // Test basic functionality
   try {
-    // show hint overlay
-    let hint = document.getElementById('scanner-picker-hint');
-    if (!hint) {
-      hint = document.createElement('div');
-      hint.id = 'scanner-picker-hint';
-      hint.className = 'scanner-picker-hint';
-      hint.textContent = 'Click any input to attach scanner button. Click outside or press Esc to cancel.';
-      document.body.appendChild(hint);
+    if (typeof QrScanner.listCameras !== 'function') {
+      throw new Error('QrScanner.listCameras not available');
+    }
+    if (typeof QrScanner.scanImage !== 'function') {
+      throw new Error('QrScanner.scanImage not available');
+    }
+    console.log('QrScanner library loaded successfully');
+  } catch (error) {
+    console.error('QrScanner library validation failed:', error);
+    alert('Barcode scanner library is incomplete. Please refresh the page.');
+    return false;
+  }
+
+  return true;
+}
+
+// Initialize barcode scanner when modal opens
+function initBarcodeScanner() {
+  console.log('Initializing barcode scanner...');
+
+  // Set up tab switching
+  document.getElementById('barcode-camerabtn').addEventListener('click', () => switchBarcodeMode('camera'));
+  document.getElementById('barcode-imagebtn').addEventListener('click', () => switchBarcodeMode('image'));
+  document.getElementById('barcode-paste-btn').addEventListener('click', handleBarcodePaste);
+
+  // Set up image upload
+  document.getElementById('barcode-image-uploader').addEventListener('change', handleBarcodeImageUpload);
+
+  // Set up drag and drop
+  const imageScanner = document.getElementById('barcode-qrrr');
+  imageScanner.addEventListener('dragover', handleBarcodeDragOver);
+  imageScanner.addEventListener('drop', handleBarcodeDrop);
+
+  // Set up beep toggle
+  document.getElementById('barcode-beep-toggle').addEventListener('change', (e) => {
+    barcodeBeepEnabled = e.target.checked;
+  });
+
+  // Set up rescan button
+  document.getElementById('barcode-rescanqrbtn').addEventListener('click', startBarcodeCamera);
+
+  // Set up camera selection change
+  document.getElementById('barcode-select-camera').addEventListener('change', handleCameraChange);
+
+  // Set up clear logs button
+  document.getElementById('barcode-clear-logs').addEventListener('click', clearBarcodeLogs);
+
+  // Populate camera list
+  populateBarcodeCameras();
+
+  // Initialize console logging
+  initBarcodeConsoleLogging();
+
+  console.log('Barcode scanner initialized successfully');
+}
+
+async function handleCameraChange(event) {
+  const cameraId = event.target.value;
+  const selectedOption = event.target.options[event.target.selectedIndex];
+  const cameraLabel = selectedOption.text;
+
+  console.log('Camera change requested:', cameraLabel, '(ID:', cameraId, ')');
+
+  // Show loading state
+  const selectElement = event.target;
+  const originalText = selectElement.options[selectElement.selectedIndex].text;
+  selectElement.disabled = true;
+  selectElement.options[selectElement.selectedIndex].text = 'Switching...';
+
+  try {
+    if (zxingActive) {
+      console.log('Restarting ZXing with new camera id...', cameraId);
+      try { stopZxingScanner(); } catch(e) { console.warn('Error stopping ZXing before restart', e); }
+      // Recreate scanner with new camera by restarting the camera start routine
+      await startBarcodeCamera();
+      console.log('ZXing restarted with new camera');
+    } else if (!barcodeQrScanner) {
+      console.log('No active scanner, starting with new camera...');
+      await startBarcodeCamera();
+    } else {
+      console.log('Switching camera on active scanner...');
+      await barcodeQrScanner.setCamera(cameraId);
+      console.log('Camera switched successfully to:', cameraLabel);
     }
 
-    function cancelPicker() {
-      document.removeEventListener('click', onPick, true);
-      document.removeEventListener('keydown', onKeydown, true);
-      try { hint.remove(); } catch (e) {}
+    // Update the option text back
+    selectElement.options[selectElement.selectedIndex].text = originalText;
+
+  } catch (error) {
+    console.error('Failed to switch camera:', error);
+
+    // Reset selection and show error
+    selectElement.value = barcodeQrScanner ? 'current' : '';
+    selectElement.options[selectElement.selectedIndex].text = originalText;
+    alert(`Failed to switch to ${cameraLabel}: ${error.message}`);
+  } finally {
+    selectElement.disabled = false;
+  }
+}
+
+function switchBarcodeMode(mode) {
+  barcodeCurrentMode = mode;
+
+  // Update button states
+  document.getElementById('barcode-camerabtn').classList.toggle('activebtn', mode === 'camera');
+  document.getElementById('barcode-imagebtn').classList.toggle('activebtn', mode === 'image');
+
+  // Show/hide scanners
+  document.getElementById('barcode-camera-scanner').style.display = mode === 'camera' ? 'block' : 'none';
+  document.getElementById('barcode-qrrr').style.display = mode === 'image' ? 'block' : 'none';
+
+  // Stop camera if switching away from camera mode
+  // Stop camera if switching away from camera mode
+  if (mode !== 'camera') {
+    if (barcodeQrScanner) {
+      try { barcodeQrScanner.stop(); } catch(e) { console.warn('Error stopping QrScanner', e); }
+      barcodeQrScanner = null;
+    }
+    if (zxingActive) {
+      try { stopZxingScanner(); } catch(e) { console.warn('Error stopping ZXing', e); }
+    }
+  }
+
+  // Start camera if switching to camera mode
+  if (mode === 'camera') {
+    startBarcodeCamera();
+  }
+}
+
+async function populateBarcodeCameras() {
+  try {
+    console.log('Populating camera list...');
+
+    // Check if library is loaded
+    if (!checkQrScannerLibrary()) {
+      return;
     }
 
-    function onKeydown(ev) {
-      if (ev.key === 'Escape') {
-        cancelPicker();
-        showScanNotification('Scanner attach cancelled', true, false);
+    const cameras = await QrScanner.listCameras();
+    console.log('Available cameras:', cameras);
+
+    const select = document.getElementById('barcode-select-camera');
+
+    if (!cameras || cameras.length === 0) {
+      console.warn('No cameras found');
+      select.innerHTML = '<option>No cameras found</option>';
+      return;
+    }
+
+    select.innerHTML = '';
+    cameras.forEach((camera, index) => {
+      const option = document.createElement('option');
+      option.value = camera.id;
+      option.textContent = camera.label || `Camera ${index + 1}`;
+      select.appendChild(option);
+      console.log(`Added camera: ${camera.label} (${camera.id})`);
+    });
+
+    // Update status indicators
+    const statusText = document.getElementById('scanner-status-text');
+    const cameraText = document.getElementById('current-camera-text');
+    if (statusText) statusText.textContent = 'Ready';
+    if (cameraText) cameraText.textContent = 'None selected';
+
+    // Add a separator and status option
+    const statusOption = document.createElement('option');
+    statusOption.disabled = true;
+    statusOption.textContent = '──────────';
+    select.appendChild(statusOption);
+
+    const currentOption = document.createElement('option');
+    currentOption.disabled = true;
+    currentOption.textContent = 'Current: None selected';
+    select.appendChild(currentOption);
+
+    // Auto-select back camera by default, then environment, then front
+    let selectedCamera = cameras[0];
+    let priority = 3; // 1 = back, 2 = environment, 3 = front/other
+
+    for (const camera of cameras) {
+      const label = (camera.label || '').toLowerCase();
+      if (label.includes('back') && priority > 1) {
+        selectedCamera = camera;
+        priority = 1;
+      } else if (label.includes('environment') && priority > 2) {
+        selectedCamera = camera;
+        priority = 2;
       }
     }
 
-    function onPick(ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const target = ev.target.closest('input, textarea, select');
-      if (!target) {
-        showScanNotification('No input selected. Try again or press Esc to cancel.', true, true);
-        return;
-      }
-      // ensure input has an id
-      if (!target.id) {
-        target.id = 'field-' + Math.random().toString(36).slice(2, 9);
-      }
-      const id = target.id;
-      const ok = window.attachScanButtonToInput(id);
-      if (ok) showScanNotification(`Attached scanner button to ${id}`, true, false);
-      else showScanNotification('Failed to attach scanner button', true, true);
-      cancelPicker();
-    }
+    select.value = selectedCamera.id;
+    console.log('Selected camera:', selectedCamera.label, '(priority:', priority, ')');
 
-    document.addEventListener('click', onPick, true);
-    document.addEventListener('keydown', onKeydown, true);
+  } catch (error) {
+    console.error('Error listing cameras:', error);
+    const select = document.getElementById('barcode-select-camera');
+    select.innerHTML = '<option>Error loading cameras</option>';
+  }
+}
+
+// ZXing start/stop helpers (BrowserMultiFormatReader)
+function startZxingScanner(cameraId, videoElement) {
+  return new Promise((resolve, reject) => {
+    try {
+      const Reader = window.BrowserMultiFormatReader || (window.ZXing && window.ZXing.BrowserMultiFormatReader);
+      if (!Reader) return reject(new Error('ZXing library not loaded'));
+
+      // Clean up any existing reader
+      try { if (zxingReader) { zxingReader.reset(); zxingReader = null; } } catch(e) {}
+
+      zxingReader = new Reader();
+
+      zxingReader.decodeFromVideoDevice(cameraId || null, videoElement, (result, err) => {
+        if (result) {
+          try {
+            const text = result.text || (result.getText && result.getText && result.getText());
+            const format = result.barcodeFormat || (result.getBarcodeFormat && result.getBarcodeFormat && result.getBarcodeFormat());
+            console.log('ZXing detected:', text, format);
+            handleBarcodeResult({ data: text, format: format });
+          } catch (e) {
+            console.warn('ZXing result handler error', e);
+          }
+        }
+        if (err && err.name && err.name.indexOf('NotFound') === -1) {
+          // NotFound is common; log other errors
+          console.debug('ZXing detection error (non-blocking):', err);
+        }
+      });
+
+      zxingActive = true;
+      console.log('ZXing started');
+      resolve();
+    } catch (e) {
+      console.error('startZxingScanner exception', e);
+      reject(e);
+    }
+  });
+}
+
+function stopZxingScanner() {
+  try {
+    if (zxingReader) {
+      try { zxingReader.reset(); } catch (e) { console.warn('zxingReader.reset failed', e); }
+      zxingReader = null;
+    }
   } catch (e) {
-    scannerLog('enableScannerFieldPicker failed: ' + (e?.message || e), 'warn');
+    console.warn('stopZxingScanner error', e);
+  }
+  zxingActive = false;
+}
+
+async function startBarcodeCamera() {
+  try {
+    console.log('Starting barcode camera...');
+
+    // Check if library is loaded
+    if (!checkQrScannerLibrary()) {
+      return;
+    }
+
+    // Clear previous scanner
+    if (barcodeQrScanner) {
+      console.log('Stopping previous scanner...');
+      barcodeQrScanner.stop();
+      barcodeQrScanner = null;
+    }
+
+    // Hide labels and show previewer
+    document.getElementById('barcode-camera-label').style.display = 'none';
+    document.getElementById('barcode-camera-not-found').style.display = 'none';
+    document.getElementById('barcode-rescanqrbtn').style.display = 'none';
+    document.getElementById('barcode-qr-code-previewer').style.display = 'block';
+
+    const previewer = document.getElementById('barcode-qr-code-previewer');
+
+    // Clear any existing content in previewer
+    previewer.innerHTML = '';
+
+    // Create a video element for the scanner
+    const videoElement = document.createElement('video');
+    videoElement.style.width = '100%';
+    videoElement.style.height = '100%';
+    videoElement.style.objectFit = 'cover';
+    videoElement.style.borderRadius = '8px';
+    videoElement.muted = true; // Required for autoplay
+    videoElement.playsInline = true; // Required for mobile
+    videoElement.setAttribute('playsinline', ''); // Additional mobile support
+    videoElement.setAttribute('webkit-playsinline', ''); // iOS Safari support
+    previewer.appendChild(videoElement);
+
+    console.log('Created video element for scanner');
+
+    // Get selected camera
+    const select = document.getElementById('barcode-select-camera');
+    const cameraId = select.value;
+
+    console.log('Selected camera:', cameraId);
+    // Prefer ZXing (BrowserMultiFormatReader) for live scanning (1D + 2D)
+    const useZxing = (typeof BrowserMultiFormatReader !== 'undefined' || (window.ZXing && window.ZXing.BrowserMultiFormatReader));
+
+    if (useZxing) {
+      try {
+        // ZXing will use the provided video element
+        await startZxingScanner(cameraId, videoElement);
+        console.log('Using ZXing for live scanning');
+        return;
+      } catch (zErr) {
+        console.warn('ZXing start failed, falling back to QrScanner:', zErr);
+        // continue to QrScanner fallback
+      }
+    }
+
+    console.log('QrScanner library available, creating scanner (fallback)...');
+
+    // Create scanner with proper configuration for detailed results and multiple formats (fallback)
+    barcodeQrScanner = new QrScanner(
+      videoElement,
+      result => {
+        console.log('Barcode detected (QrScanner):', result);
+        handleBarcodeResult(result);
+      },
+      {
+        preferredCamera: cameraId || 'environment',
+        highlightScanRegion: true,
+        highlightCodeOutline: true,
+        returnDetailedScanResult: true,
+        maxScansPerSecond: 10, // Increased for better detection
+        onDecodeError: (error) => {
+          // Ignore decode errors, they're normal when no barcode is visible
+          console.debug('Decode error (normal):', error);
+        }
+      }
+    );
+
+    console.log('Scanner created (QrScanner), starting...');
+
+    // Request camera permissions if needed
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      stream.getTracks().forEach(track => track.stop()); // Stop the test stream
+      console.log('Camera permissions granted');
+    } catch (permError) {
+      console.warn('Camera permission error:', permError);
+      throw new Error('Camera access denied. Please allow camera permissions and try again.');
+    }
+
+    // Start scanning
+    await barcodeQrScanner.start();
+
+    console.log('Camera scanner started successfully (QrScanner)');
+
+  } catch (error) {
+    console.error('Error starting camera:', error);
+    document.getElementById('barcode-camera-not-found').style.display = 'block';
+    document.getElementById('barcode-rescanqrbtn').style.display = 'block';
+    document.getElementById('barcode-qr-code-previewer').style.display = 'none';
+
+    // Show error message
+    const errorMsg = error.message || 'Unknown camera error';
+    document.getElementById('barcode-camera-not-found').textContent = `Camera error: ${errorMsg}`;
+  }
+}
+
+function handleBarcodeResult(result) {
+  console.log('Handling barcode result:', result);
+
+  // Validate the result - it should be an object with data property
+  if (!result || typeof result !== 'object') {
+    console.warn('Received invalid barcode result');
+    return;
+  }
+
+  // Extract the data from the result object
+  let resultText = '';
+  let codeType = 'Unknown';
+
+  if (result.data && typeof result.data === 'string') {
+    resultText = result.data;
+    // Try to determine code type based on content and format
+    codeType = determineBarcodeType(resultText, result);
+  } else if (typeof result === 'string') {
+    // Fallback for old API
+    resultText = result;
+    codeType = 'Legacy Format';
+  } else {
+    console.warn('No valid data found in barcode result:', result);
+    return;
+  }
+
+  console.log('Processed barcode result:', resultText, 'Type:', codeType);
+
+  // Play beep if enabled
+  if (barcodeBeepEnabled) {
+    playBarcodeBeep();
+  }
+
+  // Display result with type information
+  displayBarcodeResult(resultText, codeType);
+
+  // Stop scanning after successful detection
+  // Stop QrScanner if active
+  if (barcodeQrScanner) {
+    try { barcodeQrScanner.stop(); } catch(e) { console.warn('Error stopping QrScanner after detection', e); }
+    barcodeQrScanner = null;
+  }
+
+  // Stop ZXing if active
+  try { stopZxingScanner(); } catch (e) { console.warn('Error stopping ZXing after detection', e); }
+
+  // Show rescan button
+  document.getElementById('barcode-rescanqrbtn').style.display = 'block';
+}
+
+function handleBarcodeImageUpload(event) {
+  const file = event.target.files[0];
+  if (file) {
+    scanBarcodeFromImage(file);
+  }
+}
+
+function handleBarcodePaste() {
+  navigator.clipboard.read().then(clipboardItems => {
+    for (const item of clipboardItems) {
+      if (item.types.includes('image/png') || item.types.includes('image/jpeg')) {
+        item.getType('image/png').then(blob => {
+          scanBarcodeFromImage(blob);
+        }).catch(() => {
+          item.getType('image/jpeg').then(blob => {
+            scanBarcodeFromImage(blob);
+          });
+        });
+        break;
+      }
+    }
+  }).catch(error => {
+    console.error('Error reading clipboard:', error);
+  });
+}
+
+function handleBarcodeDragOver(event) {
+  event.preventDefault();
+  event.currentTarget.classList.add('drag-over');
+}
+
+function handleBarcodeDrop(event) {
+  event.preventDefault();
+  event.currentTarget.classList.remove('drag-over');
+
+  const files = event.dataTransfer.files;
+  if (files.length > 0) {
+    scanBarcodeFromImage(files[0]);
+  }
+}
+
+async function scanBarcodeFromImage(fileOrBlob) {
+  try {
+    console.log('Scanning barcode from image...');
+
+    // Check if library is loaded
+    if (!checkQrScannerLibrary()) {
+      return;
+    }
+
+    // Show loading
+    document.getElementById('barcode-image-label').style.display = 'none';
+    document.getElementById('barcode-uploaded-qr-previewer').style.display = 'block';
+    document.getElementById('barcode-uploaded-qr-previewer').src = URL.createObjectURL(fileOrBlob);
+
+    console.log('Scanning image with QrScanner...');
+
+    // Scan the image with detailed result option
+    const result = await QrScanner.scanImage(fileOrBlob, {
+      returnDetailedScanResult: true
+    });
+
+    console.log('Image scan result:', result);
+
+    if (result && result.data) {
+      handleBarcodeResult(result);
+    } else {
+      console.warn('No barcode found in image');
+      document.querySelector('#barcode-qrrr .image-not-found').style.display = 'block';
+    }
+
+  } catch (error) {
+    console.error('Error scanning image:', error);
+    document.querySelector('#barcode-qrrr .image-not-found').style.display = 'block';
+    document.querySelector('#barcode-qrrr .image-not-found').textContent = `Scan error: ${error.message}`;
+  }
+}
+
+function determineBarcodeType(data, result) {
+  // Try to determine barcode type based on data patterns and result metadata
+
+  // Check for QR code patterns (URLs, text with special characters)
+  if (data.includes('http') || data.includes('www.') || data.includes('://')) {
+    return 'QR Code (URL)';
+  }
+
+  // Check for EAN/UPC patterns (numeric, specific lengths)
+  if (/^\d{8}$/.test(data)) {
+    return 'EAN-8';
+  }
+  if (/^\d{12}$/.test(data)) {
+    return 'UPC-A';
+  }
+  if (/^\d{13}$/.test(data)) {
+    return 'EAN-13';
+  }
+
+  // Check for Code 128/39 patterns (alphanumeric with specific characteristics)
+  if (/^[A-Z0-9\-\.\s\$\/\+\%]+$/.test(data) && data.length > 3) {
+    return 'Code 128/39';
+  }
+
+  // Check for other common formats
+  if (data.startsWith('WIFI:') || data.startsWith('MECARD:') || data.startsWith('BEGIN:VCARD')) {
+    return 'QR Code (Special)';
+  }
+
+  // Default to QR Code for now (most common with this library)
+  return 'QR Code';
+}
+
+function displayBarcodeResult(data, codeType = 'Unknown') {
+  const resultWrapper = document.getElementById('barcode-result-area-wrapper');
+  // Save last scanned value for use by the "Use Scanned" button
+  try { window.__lastBarcodeScan = data; } catch (e) {}
+
+  resultWrapper.innerHTML = `
+    <div class="result-item">
+      <div class="result-type">Type: ${codeType}</div>
+      <div class="result-text" id="barcode-result-text">${data}</div>
+      <div style="margin-top:8px; display:flex; gap:8px;">
+        <button class="copy-btn" onclick="copyBarcodeResult('${data.replace(/'/g, "\\'")}')">Copy</button>
+        <button class="use-scanned-btn btn btn-success" id="btn-use-scanned-barcode">Use Scanned</button>
+      </div>
+    </div>
+  `;
+
+  // Wire the Use Scanned button
+  const useBtn = document.getElementById('btn-use-scanned-barcode');
+  if (useBtn) {
+    useBtn.addEventListener('click', () => {
+      try { useBarcodeScannedValue(); } catch (e) { console.warn('useBarcodeScannedValue error', e); }
+    });
+  }
+
+
+function useBarcodeScannedValue() {
+  try {
+    const value = window.__lastBarcodeScan || '';
+    if (!value) {
+      alert('No scanned value available');
+      return;
+    }
+
+    const targetFieldName = window.__scannerTargetField || null;
+    if (!targetFieldName) {
+      // If no target field provided, just copy to clipboard
+      try { navigator.clipboard.writeText(value); alert('Scanned value copied to clipboard'); } catch(e) { alert('Scanned: ' + value); }
+      return;
+    }
+
+    const candidates = [targetFieldName, `field-${targetFieldName}`];
+    let applied = false;
+    for (const id of candidates) {
+      const input = document.getElementById(id);
+      if (input) {
+        if (input.type === 'checkbox') input.checked = !!value; else input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+        applied = true;
+        break;
+      }
+    }
+
+    if (!applied) {
+      alert('Scanned value: ' + value + '\n\nCould not find target input to apply the value.');
+    }
+
+    // Close modal after applying
+    try { window.closeScannerModal(); } catch (e) {}
+  } catch (e) {
+    console.error('useBarcodeScannedValue failed', e);
+    alert('Failed to apply scanned value: ' + (e && e.message ? e.message : e));
+  }
+}
+  // Show result area
+  document.getElementById('barcode-result-checker').checked = true;
+}
+
+function copyBarcodeResult(text) {
+  navigator.clipboard.writeText(text).then(() => {
+    // Show feedback
+    const btn = event.target;
+    const originalText = btn.textContent;
+    btn.textContent = 'Copied!';
+    setTimeout(() => {
+      btn.textContent = originalText;
+    }, 2000);
+  });
+}
+
+function playBarcodeBeep() {
+  // Create a simple beep sound
+  const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+  const oscillator = audioContext.createOscillator();
+  const gainNode = audioContext.createGain();
+
+  oscillator.connect(gainNode);
+  gainNode.connect(audioContext.destination);
+
+  oscillator.frequency.setValueAtTime(800, audioContext.currentTime);
+  oscillator.frequency.setValueAtTime(600, audioContext.currentTime + 0.1);
+
+  gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+  gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.2);
+
+  oscillator.start(audioContext.currentTime);
+  oscillator.stop(audioContext.currentTime + 0.2);
+}
+
+// Modified functions to work with new scanner
+async function startBarcodeScanner() {
+  console.log('Starting barcode scanner modal...');
+
+  // Initialize the scanner UI
+  initBarcodeScanner();
+
+  // Start with camera mode
+  switchBarcodeMode('camera');
+
+  console.log('Barcode scanner modal started');
+}
+
+function stopBarcodeScanner() {
+  // Stop camera scanner (QrScanner)
+  if (barcodeQrScanner) {
+    try { barcodeQrScanner.stop(); } catch (e) { console.warn('Error stopping QrScanner', e); }
+    barcodeQrScanner = null;
+  }
+
+  // Stop ZXing if running
+  try {
+    stopZxingScanner();
+  } catch (e) {
+    console.warn('stopBarcodeScanner: stopZxingScanner error', e);
+  }
+
+  // Reset UI
+  document.getElementById('barcode-camera-label').style.display = 'block';
+  document.getElementById('barcode-camera-not-found').style.display = 'none';
+  document.getElementById('barcode-rescanqrbtn').style.display = 'none';
+  document.getElementById('barcode-qr-code-previewer').style.display = 'none';
+  document.getElementById('barcode-image-label').style.display = 'block';
+  document.getElementById('barcode-uploaded-qr-previewer').style.display = 'none';
+  document.querySelector('#barcode-qrrr .image-not-found').style.display = 'none';
+
+  // Clear results
+  document.getElementById('barcode-result-area-wrapper').innerHTML = '';
+  document.getElementById('barcode-result-checker').checked = false;
+
+  // Stop console logging
+  stopBarcodeConsoleLogging();
+}
+
+// Initialize console logging functionality for barcode scanner
+let originalConsoleLog = null;
+let originalConsoleError = null;
+let originalConsoleWarn = null;
+let originalConsoleInfo = null;
+let originalConsoleDebug = null;
+
+function initBarcodeConsoleLogging() {
+  console.log('Initializing barcode console logging...');
+
+  // Store original console methods
+  originalConsoleLog = console.log;
+  originalConsoleError = console.error;
+  originalConsoleWarn = console.warn;
+  originalConsoleInfo = console.info;
+  originalConsoleDebug = console.debug;
+
+  // Override console methods to capture logs
+  console.log = function(...args) {
+    addBarcodeLogEntry('log', ...args);
+    if (originalConsoleLog) originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    addBarcodeLogEntry('error', ...args);
+    if (originalConsoleError) originalConsoleError.apply(console, args);
+  };
+
+  console.warn = function(...args) {
+    addBarcodeLogEntry('warn', ...args);
+    if (originalConsoleWarn) originalConsoleWarn.apply(console, args);
+  };
+
+  console.info = function(...args) {
+    addBarcodeLogEntry('info', ...args);
+    if (originalConsoleInfo) originalConsoleInfo.apply(console, args);
+  };
+
+  console.debug = function(...args) {
+    addBarcodeLogEntry('debug', ...args);
+    if (originalConsoleDebug) originalConsoleDebug.apply(console, args);
+  };
+
+  // Add initial log entry
+  addBarcodeLogEntry('info', 'Console logging initialized for barcode scanner');
+}
+
+function stopBarcodeConsoleLogging() {
+  // Restore original console methods
+  if (originalConsoleLog) console.log = originalConsoleLog;
+  if (originalConsoleError) console.error = originalConsoleError;
+  if (originalConsoleWarn) console.warn = originalConsoleWarn;
+  if (originalConsoleInfo) console.info = originalConsoleInfo;
+  if (originalConsoleDebug) console.debug = originalConsoleDebug;
+
+  // Reset stored originals
+  originalConsoleLog = null;
+  originalConsoleError = null;
+  originalConsoleWarn = null;
+  originalConsoleInfo = null;
+  originalConsoleDebug = null;
+}
+
+function addBarcodeLogEntry(level, ...args) {
+  const logContainer = document.getElementById('barcode-log-container');
+  if (!logContainer) return;
+
+  const timestamp = new Date().toLocaleTimeString();
+  const message = args.map(arg => {
+    if (typeof arg === 'object') {
+      return JSON.stringify(arg, null, 2);
+    }
+    return String(arg);
+  }).join(' ');
+
+  const logEntry = document.createElement('div');
+  logEntry.className = `log-entry log-${level}`;
+  logEntry.innerHTML = `<span class="log-timestamp">[${timestamp}]</span>${message}`;
+
+  logContainer.appendChild(logEntry);
+
+  // Auto-scroll to bottom
+  logContainer.scrollTop = logContainer.scrollHeight;
+
+  // Limit log entries to prevent memory issues (keep last 100 entries)
+  while (logContainer.children.length > 100) {
+    logContainer.removeChild(logContainer.firstChild);
+  }
+}
+
+function clearBarcodeLogs() {
+  const logContainer = document.getElementById('barcode-log-container');
+  if (logContainer) {
+    logContainer.innerHTML = '<div class="log-entry log-info"><span class="log-timestamp">[' + new Date().toLocaleTimeString() + ']</span>Logs cleared</div>';
+  }
+}
+
+// Test function to verify QR scanner functionality
+window.testQrScanner = async function() {
+  console.log('Testing QR Scanner functionality...');
+
+  if (!checkQrScannerLibrary()) {
+    console.error('QR Scanner library not available');
+    return;
+  }
+
+  try {
+    // Test camera availability
+    const hasCamera = await QrScanner.hasCamera();
+    console.log('Camera available:', hasCamera);
+
+    // Test camera listing
+    const cameras = await QrScanner.listCameras();
+    console.log('Available cameras:', cameras);
+
+    // Test image scanning with a simple test
+    console.log('QR Scanner test completed successfully');
+    return { hasCamera, cameras };
+
+  } catch (error) {
+    console.error('QR Scanner test failed:', error);
+    return { error: error.message };
   }
 };
+
+function handleDetectedBarcode(text) {
+  try {
+    window.__lastScanValue = text || '';
+    // show short notification
+    showScanNotification(`Barcode: ${window.__lastScanValue}`, true, false);
+  } catch (e) { scannerLog('handleDetectedBarcode error: ' + (e?.message || e), 'error'); }
+}
+
+// Attach a small scan button next to any input/textarea/select by id
+/* Scanner attach/picker API removed — feature was unstable. */
 
 function openScannerModal(targetFieldName) {
   // Delegate to window-scoped implementation (handles mobile vs desktop)
@@ -1175,6 +1986,12 @@ async function startScanner() {
   const video = document.getElementById('scanner-video');
   if (!video) return;
 
+  // Stop any existing stream first
+  if (__scannerStream) {
+    __scannerStream.getTracks().forEach(track => track.stop());
+    __scannerStream = null;
+  }
+
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       if (status) status.textContent = 'Camera API not supported';
@@ -1184,6 +2001,10 @@ async function startScanner() {
     __scannerStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
     video.srcObject = __scannerStream;
     video.play().catch(()=>{});
+
+    // Hide camera error on successful start
+    const cameraError = document.getElementById("cameraError");
+    if (cameraError) cameraError.classList.add("d-none");
 
     // Initialize BarcodeDetector if available
     if ('BarcodeDetector' in window) {
@@ -1216,7 +2037,6 @@ async function scanLoop() {
   if (!__scannerRunning) return;
   const video = document.getElementById('scanner-video');
   const status = document.getElementById('scanner-status');
-  const useBtn = document.getElementById('btn-use-scan');
 
   if (!video) return;
 
@@ -1227,7 +2047,6 @@ async function scanLoop() {
         if (results && results.length > 0) {
           __lastScanValue = results[0].rawValue || '';
           if (status) status.textContent = `Detected: ${__lastScanValue}`;
-          if (useBtn) useBtn.disabled = false;
           // do not auto-close; allow user to press "Use Scanned Value"
         }
       } catch (err) {
@@ -1246,7 +2065,6 @@ async function scanOnce() {
   // single-pass detection
   const video = document.getElementById('scanner-video');
   const status = document.getElementById('scanner-status');
-  const useBtn = document.getElementById('btn-use-scan');
   if (!video) return;
 
   if (__barcodeDetector) {
@@ -1255,7 +2073,6 @@ async function scanOnce() {
       if (results && results.length > 0) {
         __lastScanValue = results[0].rawValue || '';
         if (status) status.textContent = `Detected: ${__lastScanValue}`;
-        if (useBtn) useBtn.disabled = false;
       } else {
         if (status) status.textContent = 'No code detected in frame';
       }
@@ -1286,15 +2103,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const start = document.getElementById('btn-start-scanner');
   const stop = document.getElementById('btn-stop-scanner');
   const scan = document.getElementById('btn-scan-once');
-  const useBtn = document.getElementById('btn-use-scan');
-  const closeBtn = document.getElementById('btn-close-scanner');
   const xClose = document.getElementById('scanner-close');
 
   if (start) start.addEventListener('click', startScanner);
   if (stop) stop.addEventListener('click', stopScanner);
   if (scan) scan.addEventListener('click', scanOnce);
-  if (useBtn) useBtn.addEventListener('click', useScannedValue);
-  if (closeBtn) closeBtn.addEventListener('click', closeScannerModal);
   if (xClose) xClose.addEventListener('click', closeScannerModal);
 });
 }
@@ -2084,24 +2897,21 @@ function openRecordModal(record = null) {
           </div>
         `;
       default:
-        // If field name looks like a barcode/qr/scan field, include a Scan button
-        const isScanField = /(?:scan|qr|barcode|code)/i.test(field.name || '');
-        if (isScanField) {
-          return `
-            <div class="form-group">
-              <label for="field-${field.name}">${field.label || field.name}</label>
-              <div style="display:flex;gap:8px;align-items:center">
-                <input type="text" id="field-${field.name}" name="${field.name}" value="${value}" style="flex:1">
-                <button type="button" class="btn btn-sm btn-secondary scan-btn" data-field="${field.name}">Scan</button>
-              </div>
-            </div>
-          `;
-        }
-
+        // Add scan button to all text fields for testing
         return `
           <div class="form-group">
             <label for="field-${field.name}">${field.label || field.name}</label>
-            <input type="text" id="field-${field.name}" name="${field.name}" value="${value}">
+            <div style="display:flex;gap:8px;align-items:center">
+              <input type="text" id="field-${field.name}" name="${field.name}" value="${value}" style="flex:1">
+              <div class="btn-group" role="group">
+                <button type="button" class="btn btn-sm btn-outline-primary scan-btn" data-field="${field.name}" data-type="qr" title="Scan QR Code">
+                  <i class="fas fa-qrcode" style="font-size:12px;"></i> QR
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-success scan-btn" data-field="${field.name}" data-type="barcode" title="Scan Barcode">
+                  <i class="fas fa-barcode" style="font-size:12px;"></i> Barcode
+                </button>
+              </div>
+            </div>
           </div>
         `;
     }
@@ -2111,7 +2921,8 @@ function openRecordModal(record = null) {
   document.querySelectorAll('.scan-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {
       const field = e.currentTarget.dataset.field;
-      openScannerModal(field);
+      const scanType = e.currentTarget.dataset.type || 'qr';
+      openScannerModal(field, scanType);
     });
   });
 

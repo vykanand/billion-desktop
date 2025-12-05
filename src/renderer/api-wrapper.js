@@ -258,3 +258,6 @@ const API = (() => {
     isElectron: () => isElectron
   };
 })();
+
+// Expose the API globally so app.js can use it
+window.API = API;
